@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useNotification } from '../../context/NotificationContext';
 import {
@@ -13,7 +13,8 @@ import {
     CheckCircle,
     DollarSign,
     ChevronLeft,
-    ChevronRight
+    ChevronRight,
+    Loader2
 } from 'lucide-react';
 import Modal from '../shared/Modal';
 import { formatCurrency, formatDate, getInitials, getStatusColor } from '../../utils/helpers';
@@ -30,9 +31,27 @@ const UserManagement = () => {
     const [showAddFundsModal, setShowAddFundsModal] = useState(false);
     const [fundsAmount, setFundsAmount] = useState('');
     const [currentPage, setCurrentPage] = useState(1);
+    const [loading, setLoading] = useState(true);
+    const [allUsers, setAllUsers] = useState([]);
     const itemsPerPage = 10;
 
-    const allUsers = getAllUsers();
+    // Load users on mount
+    useEffect(() => {
+        const loadUsers = async () => {
+            setLoading(true);
+            try {
+                const users = await getAllUsers();
+                setAllUsers(users || []);
+            } catch (error) {
+                console.error('Failed to load users:', error);
+                setAllUsers([]);
+            } finally {
+                setLoading(false);
+            }
+        };
+
+        loadUsers();
+    }, [getAllUsers]);
 
     // Filter users
     const filteredUsers = useMemo(() => {
@@ -121,6 +140,17 @@ const UserManagement = () => {
         }
     };
 
+    if (loading) {
+        return (
+            <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+                <div className="text-center">
+                    <Loader2 className="h-8 w-8 animate-spin mx-auto text-primary" />
+                    <p className="mt-2 text-muted-foreground">Loading users...</p>
+                </div>
+            </div>
+        );
+    }
+
     return (
         <div className="min-h-screen bg-gray-50 pb-8">
             <div className="max-w-6xl mx-auto px-4 py-6">
@@ -158,8 +188,8 @@ const UserManagement = () => {
                                         setCurrentPage(1);
                                     }}
                                     className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${filterRole === filter.id
-                                            ? 'bg-blue-500 text-white'
-                                            : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                                        ? 'bg-blue-500 text-white'
+                                        : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                                         }`}
                                 >
                                     {filter.label}
@@ -175,8 +205,8 @@ const UserManagement = () => {
                                         setCurrentPage(1);
                                     }}
                                     className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${filterStatus === filter.id
-                                            ? 'bg-blue-500 text-white'
-                                            : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                                        ? 'bg-blue-500 text-white'
+                                        : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                                         }`}
                                 >
                                     {filter.label}
@@ -251,8 +281,8 @@ const UserManagement = () => {
                                                         <button
                                                             onClick={() => handleToggleStatus(user.id)}
                                                             className={`p-2 rounded-lg ${user.status === 'active'
-                                                                    ? 'hover:bg-red-50 text-red-500 hover:text-red-700'
-                                                                    : 'hover:bg-emerald-50 text-emerald-500 hover:text-emerald-700'
+                                                                ? 'hover:bg-red-50 text-red-500 hover:text-red-700'
+                                                                : 'hover:bg-emerald-50 text-emerald-500 hover:text-emerald-700'
                                                                 }`}
                                                             title={user.status === 'active' ? 'Suspend' : 'Activate'}
                                                         >

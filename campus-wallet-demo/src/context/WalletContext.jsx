@@ -1,9 +1,7 @@
-import { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { initialTransactions, generateTransactionRef, generateId } from '../data/mockData';
-import { loadTransactions, saveTransactions } from '../utils/localStorage';
+import { createContext, useContext, useState, useCallback } from 'react';
+import { walletAPI, transactionAPI, merchantAPI } from '../services/api';
 import { useAuth } from './AuthContext';
 import { useNotification } from './NotificationContext';
-import { formatCurrency, validateAmount, delay } from '../utils/helpers';
 
 const WalletContext = createContext(null);
 
@@ -15,44 +13,111 @@ export const useWallet = () => {
     return context;
 };
 
+// Helper to format currency
+const formatCurrency = (amount) => {
+    return new Intl.NumberFormat('en-NG', {
+        style: 'currency',
+        currency: 'NGN',
+        minimumFractionDigits: 2
+    }).format(amount);
+};
+
 export const WalletProvider = ({ children }) => {
     const [transactions, setTransactions] = useState([]);
     const [loading, setLoading] = useState(false);
-    const { currentUser, updateUser, getUserById, users, setUsers } = useAuth();
+    const [walletSummary, setWalletSummary] = useState(null);
+    const { currentUser, refreshCurrentUser } = useAuth();
     const { showNotification } = useNotification();
 
-    // Initialize transactions on mount
-    useEffect(() => {
-        const storedTransactions = loadTransactions(initialTransactions);
-        setTransactions(storedTransactions);
+    // Get wallet balance (from current user or fetch fresh)
+    const getBalance = useCallback(() => {
+        return currentUser?.walletBalance || 0;
+    }, [currentUser]);
+
+    // Fetch wallet summary with spending stats
+    const fetchWalletSummary = useCallback(async () => {
+        try {
+            const response = await walletAPI.getSummary();
+            if (response.success) {
+                setWalletSummary(response.summary);
+                return response.summary;
+            }
+        } catch (err) {
+            console.error('Failed to fetch wallet summary:', err);
+        }
+        return null;
     }, []);
 
-    // Get current user balance
-    const getBalance = useCallback((userId = null) => {
-        const id = userId || currentUser?.id;
-        if (!id) return 0;
-        const user = getUserById(id);
-        return user?.walletBalance || 0;
-    }, [currentUser, getUserById]);
+    // Get transaction history
+    const getTransactionHistory = useCallback(async (page = 1, limit = 20) => {
+        setLoading(true);
+        try {
+            const response = await transactionAPI.getHistory(page, limit);
+            if (response.success) {
+                // Map API response to match component expectations
+                const mappedTransactions = (response.transactions || []).map(txn => ({
+                    id: txn.id,
+                    ref: txn.transactionRef,
+                    senderId: txn.senderId,
+                    senderName: txn.senderName,
+                    receiverId: txn.receiverId,
+                    receiverName: txn.receiverName,
+                    amount: parseFloat(txn.amount),
+                    fee: parseFloat(txn.fee || 0),
+                    type: txn.type,
+                    status: txn.status,
+                    description: txn.description,
+                    timestamp: txn.completedAt || txn.createdAt,
+                    category: txn.category
+                }));
+                setTransactions(mappedTransactions);
+                setLoading(false);
+                return {
+                    transactions: mappedTransactions,
+                    pagination: response.pagination
+                };
+            }
+        } catch (err) {
+            console.error('Failed to fetch transactions:', err);
+            // Don't show notification for auth errors - user will be redirected to login
+            if (err?.error?.response?.status !== 401) {
+                showNotification('error', 'Failed to load transaction history');
+            }
+        }
+        setLoading(false);
+        return { transactions: [], pagination: null };
+    }, [showNotification]);
 
-    // Get transaction history for a user
-    const getTransactionHistory = useCallback((userId = null, limit = 50) => {
-        const id = userId || currentUser?.id;
-        if (!id) return [];
-
-        return transactions
-            .filter(txn => txn.senderId === id || txn.receiverId === id)
-            .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
-            .slice(0, limit);
-    }, [currentUser, transactions]);
-
-    // Get recent transactions for dashboard
-    const getRecentTransactions = useCallback((limit = 5) => {
-        return getTransactionHistory(null, limit);
-    }, [getTransactionHistory]);
+    // Get recent transactions
+    const getRecentTransactions = useCallback(async () => {
+        try {
+            const response = await transactionAPI.getRecent();
+            if (response.success) {
+                const mappedTransactions = (response.transactions || []).map(txn => ({
+                    id: txn.id,
+                    ref: txn.transactionRef,
+                    senderId: txn.senderId,
+                    senderName: txn.senderName,
+                    receiverId: txn.receiverId,
+                    receiverName: txn.receiverName,
+                    amount: parseFloat(txn.amount),
+                    fee: parseFloat(txn.fee || 0),
+                    type: txn.type,
+                    status: txn.status,
+                    description: txn.description,
+                    timestamp: txn.completedAt || txn.createdAt,
+                    category: txn.category
+                }));
+                return mappedTransactions;
+            }
+        } catch (err) {
+            console.error('Failed to fetch recent transactions:', err);
+        }
+        return [];
+    }, []);
 
     // Send money to another user
-    const sendMoney = useCallback(async (receiverId, amount, description = '') => {
+    const sendMoney = useCallback(async (receiverStudentId, amount, description = '') => {
         if (!currentUser) {
             return { success: false, error: 'Not authenticated' };
         }
@@ -60,84 +125,42 @@ export const WalletProvider = ({ children }) => {
         setLoading(true);
 
         try {
-            // Validate recipient
-            const receiver = getUserById(receiverId);
-            if (!receiver) {
-                throw new Error('Recipient not found');
-            }
-            if (receiver.status === 'suspended') {
-                throw new Error('Recipient account is suspended');
-            }
-            if (receiverId === currentUser.id) {
-                throw new Error('Cannot send money to yourself');
-            }
-
-            // Validate amount
-            const numAmount = parseFloat(amount);
-            const validation = validateAmount(
-                numAmount,
-                currentUser.walletBalance,
-                currentUser.dailyLimit,
-                currentUser.dailySpent || 0
+            const response = await transactionAPI.sendMoney(
+                receiverStudentId.toUpperCase(),
+                parseFloat(amount),
+                description
             );
 
-            if (!validation.valid) {
-                throw new Error(validation.error);
+            if (response.success) {
+                // Refresh current user to get updated balance
+                await refreshCurrentUser();
+
+                setLoading(false);
+                showNotification('success', `Successfully sent ${formatCurrency(amount)} to ${response.transaction.receiverName}`);
+
+                return {
+                    success: true,
+                    transaction: {
+                        id: response.transaction.id,
+                        ref: response.transaction.ref,
+                        amount: parseFloat(response.transaction.amount),
+                        receiverName: response.transaction.receiverName,
+                        timestamp: response.transaction.timestamp
+                    },
+                    newBalance: response.transaction.newBalance
+                };
+            } else {
+                throw new Error(response.message);
             }
-
-            // Simulate processing delay
-            await delay(1500);
-
-            // Create transaction
-            const transaction = {
-                id: generateId(),
-                ref: generateTransactionRef(),
-                senderId: currentUser.id,
-                senderName: currentUser.name,
-                receiverId: receiver.id,
-                receiverName: receiver.name,
-                amount: numAmount,
-                fee: 0,
-                type: receiver.role === 'merchant' ? 'payment' : 'transfer',
-                status: 'completed',
-                description: description || `Transfer to ${receiver.name}`,
-                timestamp: new Date().toISOString(),
-                category: receiver.businessType || 'Transfer'
-            };
-
-            // Update balances
-            const newSenderBalance = currentUser.walletBalance - numAmount;
-            const newReceiverBalance = (receiver.walletBalance || 0) + numAmount;
-            const newDailySpent = (currentUser.dailySpent || 0) + numAmount;
-
-            // Update users
-            updateUser(currentUser.id, {
-                walletBalance: newSenderBalance,
-                dailySpent: newDailySpent
-            });
-            updateUser(receiver.id, { walletBalance: newReceiverBalance });
-
-            // Save transaction
-            const updatedTransactions = [transaction, ...transactions];
-            setTransactions(updatedTransactions);
-            saveTransactions(updatedTransactions);
-
+        } catch (err) {
             setLoading(false);
-            showNotification('success', `Successfully sent ${formatCurrency(numAmount)} to ${receiver.name}`);
-
-            return {
-                success: true,
-                transaction,
-                newBalance: newSenderBalance
-            };
-        } catch (error) {
-            setLoading(false);
-            showNotification('error', error.message);
-            return { success: false, error: error.message };
+            const errorMessage = err.message || 'Transfer failed';
+            showNotification('error', errorMessage);
+            return { success: false, error: errorMessage };
         }
-    }, [currentUser, getUserById, updateUser, transactions, showNotification]);
+    }, [currentUser, refreshCurrentUser, showNotification]);
 
-    // Load funds into wallet (simulated)
+    // Load funds into wallet
     const loadFunds = useCallback(async (amount, source = 'Bank Transfer') => {
         if (!currentUser) {
             return { success: false, error: 'Not authenticated' };
@@ -154,52 +177,33 @@ export const WalletProvider = ({ children }) => {
                 throw new Error('Minimum deposit is ₦100');
             }
 
-            // Simulate processing delay
-            await delay(2000);
+            const response = await walletAPI.loadFunds(numAmount);
 
-            // Create deposit transaction
-            const transaction = {
-                id: generateId(),
-                ref: generateTransactionRef(),
-                senderId: 'SYSTEM',
-                senderName: 'System',
-                receiverId: currentUser.id,
-                receiverName: currentUser.name,
-                amount: numAmount,
-                fee: 0,
-                type: 'deposit',
-                status: 'completed',
-                description: `Wallet top-up via ${source}`,
-                timestamp: new Date().toISOString(),
-                category: 'Deposit'
-            };
+            if (response.success) {
+                // Refresh current user to get updated balance
+                await refreshCurrentUser();
 
-            // Update balance
-            const newBalance = currentUser.walletBalance + numAmount;
-            updateUser(currentUser.id, { walletBalance: newBalance });
+                setLoading(false);
+                showNotification('success', `Successfully loaded ${formatCurrency(numAmount)}`);
 
-            // Save transaction
-            const updatedTransactions = [transaction, ...transactions];
-            setTransactions(updatedTransactions);
-            saveTransactions(updatedTransactions);
-
+                return {
+                    success: true,
+                    transactionRef: response.transactionRef,
+                    newBalance: response.newBalance
+                };
+            } else {
+                throw new Error(response.message);
+            }
+        } catch (err) {
             setLoading(false);
-            showNotification('success', `Successfully loaded ${formatCurrency(numAmount)}`);
-
-            return {
-                success: true,
-                transaction,
-                newBalance
-            };
-        } catch (error) {
-            setLoading(false);
-            showNotification('error', error.message);
-            return { success: false, error: error.message };
+            const errorMessage = err.message || 'Failed to load funds';
+            showNotification('error', errorMessage);
+            return { success: false, error: errorMessage };
         }
-    }, [currentUser, updateUser, transactions, showNotification]);
+    }, [currentUser, refreshCurrentUser, showNotification]);
 
     // Process payment (for merchants)
-    const processPayment = useCallback(async (payerId, amount, description = '') => {
+    const processPayment = useCallback(async (payerStudentId, amount, description = '') => {
         if (!currentUser || currentUser.role !== 'merchant') {
             return { success: false, error: 'Not authorized' };
         }
@@ -207,149 +211,91 @@ export const WalletProvider = ({ children }) => {
         setLoading(true);
 
         try {
-            // Validate payer
-            const payer = getUserById(payerId);
-            if (!payer) {
-                throw new Error('Student not found');
-            }
-            if (payer.status === 'suspended') {
-                throw new Error('Student account is suspended');
-            }
-            if (payer.role !== 'student') {
-                throw new Error('Can only accept payments from students');
-            }
-
-            // Validate amount
-            const numAmount = parseFloat(amount);
-            const validation = validateAmount(
-                numAmount,
-                payer.walletBalance,
-                payer.dailyLimit,
-                payer.dailySpent || 0
+            const response = await merchantAPI.processPayment(
+                payerStudentId.toUpperCase(),
+                parseFloat(amount),
+                description
             );
 
-            if (!validation.valid) {
-                throw new Error(validation.error);
+            if (response.success) {
+                // Refresh current user to get updated balance
+                await refreshCurrentUser();
+
+                setLoading(false);
+                showNotification('success', `Payment of ${formatCurrency(amount)} received from ${response.transaction.payerName}`);
+
+                return {
+                    success: true,
+                    transaction: response.transaction,
+                    newBalance: response.newBalance
+                };
+            } else {
+                throw new Error(response.message);
             }
-
-            // Simulate processing delay
-            await delay(1500);
-
-            // Create transaction
-            const transaction = {
-                id: generateId(),
-                ref: generateTransactionRef(),
-                senderId: payer.id,
-                senderName: payer.name,
-                receiverId: currentUser.id,
-                receiverName: currentUser.name,
-                amount: numAmount,
-                fee: 0,
-                type: 'payment',
-                status: 'completed',
-                description: description || `Payment to ${currentUser.name}`,
-                timestamp: new Date().toISOString(),
-                category: currentUser.businessType || 'Payment'
-            };
-
-            // Update balances
-            const newPayerBalance = payer.walletBalance - numAmount;
-            const newMerchantBalance = currentUser.walletBalance + numAmount;
-            const newDailySpent = (payer.dailySpent || 0) + numAmount;
-
-            // Update users directly in the users array
-            const updatedUsers = users.map(u => {
-                if (u.id === payer.id) {
-                    return { ...u, walletBalance: newPayerBalance, dailySpent: newDailySpent };
-                }
-                if (u.id === currentUser.id) {
-                    return { ...u, walletBalance: newMerchantBalance };
-                }
-                return u;
-            });
-
-            setUsers(updatedUsers);
-
-            // Save transaction
-            const updatedTransactions = [transaction, ...transactions];
-            setTransactions(updatedTransactions);
-            saveTransactions(updatedTransactions);
-
+        } catch (err) {
             setLoading(false);
-            showNotification('success', `Payment of ${formatCurrency(numAmount)} received from ${payer.name}`);
-
-            return {
-                success: true,
-                transaction,
-                payer: { ...payer, walletBalance: newPayerBalance },
-                newBalance: newMerchantBalance
-            };
-        } catch (error) {
-            setLoading(false);
-            showNotification('error', error.message);
-            return { success: false, error: error.message };
+            const errorMessage = err.message || 'Payment processing failed';
+            showNotification('error', errorMessage);
+            return { success: false, error: errorMessage };
         }
-    }, [currentUser, getUserById, users, setUsers, transactions, showNotification]);
-
-    // Get all transactions (for admin)
-    const getAllTransactions = useCallback((limit = 100) => {
-        return transactions
-            .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
-            .slice(0, limit);
-    }, [transactions]);
+    }, [currentUser, refreshCurrentUser, showNotification]);
 
     // Get merchant sales summary
-    const getMerchantSales = useCallback((merchantId = null, startDate = null, endDate = null) => {
-        const id = merchantId || currentUser?.id;
-        if (!id) return { total: 0, count: 0, transactions: [] };
-
-        const now = new Date();
-        const start = startDate || new Date(now.getFullYear(), now.getMonth(), now.getDate());
-        const end = endDate || now;
-
-        const merchantTxns = transactions.filter(txn => {
-            const txnDate = new Date(txn.timestamp);
-            return txn.receiverId === id &&
-                txn.type === 'payment' &&
-                txn.status === 'completed' &&
-                txnDate >= start &&
-                txnDate <= end;
-        });
-
-        return {
-            total: merchantTxns.reduce((sum, txn) => sum + txn.amount, 0),
-            count: merchantTxns.length,
-            transactions: merchantTxns
-        };
-    }, [currentUser, transactions]);
-
-    // Reset transactions to initial state
-    const resetTransactions = useCallback(() => {
-        setTransactions(initialTransactions);
-        saveTransactions(initialTransactions);
+    const getMerchantSales = useCallback(async (startDate = null, endDate = null) => {
+        try {
+            const response = await merchantAPI.getSales(startDate, endDate);
+            if (response.success) {
+                return {
+                    total: parseFloat(response.totalSales || 0),
+                    count: response.transactionCount || 0,
+                    transactions: response.transactions || []
+                };
+            }
+        } catch (err) {
+            console.error('Failed to fetch merchant sales:', err);
+        }
+        return { total: 0, count: 0, transactions: [] };
     }, []);
 
-    // Refresh balance from storage
-    const refreshBalance = useCallback(() => {
-        if (currentUser) {
-            const user = getUserById(currentUser.id);
-            return user?.walletBalance || 0;
+    // Get merchant stats
+    const getMerchantStats = useCallback(async () => {
+        try {
+            const response = await merchantAPI.getStats();
+            if (response.success) {
+                return response.stats;
+            }
+        } catch (err) {
+            console.error('Failed to fetch merchant stats:', err);
         }
-        return 0;
-    }, [currentUser, getUserById]);
+        return null;
+    }, []);
+
+    // Refresh balance
+    const refreshBalance = useCallback(async () => {
+        try {
+            const response = await walletAPI.getBalance();
+            if (response.success) {
+                return response.balance;
+            }
+        } catch (err) {
+            console.error('Failed to refresh balance:', err);
+        }
+        return currentUser?.walletBalance || 0;
+    }, [currentUser]);
 
     const value = {
         transactions,
         loading,
+        walletSummary,
         getBalance,
+        fetchWalletSummary,
         getTransactionHistory,
         getRecentTransactions,
         sendMoney,
         loadFunds,
         processPayment,
-        getAllTransactions,
         getMerchantSales,
-        resetTransactions,
+        getMerchantStats,
         refreshBalance,
     };
 

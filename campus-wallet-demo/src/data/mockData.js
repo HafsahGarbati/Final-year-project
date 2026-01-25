@@ -9,8 +9,8 @@ export const initialUsers = [
     {
         id: 'STU001',
         studentId: 'STU001',
-        name: 'John Doe',
-        email: 'john.doe@campus.edu',
+        name: 'Amatullah Isah',
+        email: 'amatullah.isah@campus.edu',
         phone: '08012345678',
         pin: '1234',
         role: 'student',

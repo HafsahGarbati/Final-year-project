@@ -5,20 +5,17 @@ import { useWallet } from '../../context/WalletContext';
 import {
     Camera,
     User,
-    DollarSign,
-    FileText,
     CheckCircle,
     AlertCircle,
     ArrowLeft,
-    Loader2,
-    X
+    Loader2
 } from 'lucide-react';
 import { formatCurrency, getInitials } from '../../utils/helpers';
 import { SuccessAnimation } from '../shared/LoadingSpinner';
 
 const ScanPay = () => {
     const navigate = useNavigate();
-    const { getUserById, currentUser } = useAuth();
+    const { currentUser } = useAuth();
     const { processPayment, loading } = useWallet();
 
     const [step, setStep] = useState(1); // 1: Scan/Enter ID, 2: Enter amount, 3: Confirm, 4: Success
@@ -29,15 +26,16 @@ const ScanPay = () => {
     const [error, setError] = useState('');
     const [transaction, setTransaction] = useState(null);
     const [isScanning, setIsScanning] = useState(false);
+    const [lookupLoading, setLookupLoading] = useState(false);
 
     // Simulate QR scan
     const handleScan = () => {
         setIsScanning(true);
         setError('');
 
-        // Simulate scanning delay
+        // Simulate scanning delay - in real implementation this would scan a QR code
         setTimeout(() => {
-            // Randomly pick a student for demo
+            // Demo students for simulation
             const demoStudents = ['STU001', 'STU002', 'STU003', 'STU004'];
             const randomStudent = demoStudents[Math.floor(Math.random() * demoStudents.length)];
             setStudentId(randomStudent);
@@ -46,25 +44,28 @@ const ScanPay = () => {
         }, 1500);
     };
 
-    // Look up student by ID
-    const handleLookup = (id = studentId) => {
+    // Look up student by ID - now just validates and moves to next step
+    // The actual balance check happens on the backend
+    const handleLookup = async (id = studentId) => {
+        if (!id) {
+            setError('Please enter a student ID');
+            return;
+        }
+
         setError('');
-        const user = getUserById(id.toUpperCase());
+        setLookupLoading(true);
 
-        if (!user) {
-            setError('Student not found');
-            return;
-        }
-        if (user.role !== 'student') {
-            setError('Invalid student ID');
-            return;
-        }
-        if (user.status === 'suspended') {
-            setError('This student account is suspended');
-            return;
-        }
+        // For a lookup, we're setting up a minimal student object
+        // The real validation happens on backend during payment
+        // We could add an API endpoint to lookup students, but for now
+        // we'll proceed with the ID and let backend validate
 
-        setStudent(user);
+        setStudent({
+            studentId: id.toUpperCase(),
+            name: `Student ${id.toUpperCase()}`, // Will be revealed after payment
+        });
+
+        setLookupLoading(false);
         setStep(2);
     };
 
@@ -80,8 +81,8 @@ const ScanPay = () => {
             setError('Minimum amount is ₦10');
             return;
         }
-        if (numAmount > (student?.walletBalance || 0)) {
-            setError('Student has insufficient balance');
+        if (numAmount > 50000) {
+            setError('Maximum amount is ₦50,000');
             return;
         }
 
@@ -89,16 +90,25 @@ const ScanPay = () => {
         setStep(3);
     };
 
-    // Process payment
+    // Process payment - uses studentId for API
     const handlePayment = async () => {
         setError('');
-        const result = await processPayment(student.id, parseFloat(amount), description || `Payment at ${currentUser?.name}`);
+
+        const result = await processPayment(
+            student.studentId,
+            parseFloat(amount),
+            description || `Payment at ${currentUser?.businessName || currentUser?.name}`
+        );
 
         if (result.success) {
+            // Update student name from transaction response if available
+            if (result.transaction?.payerName) {
+                setStudent(prev => ({ ...prev, name: result.transaction.payerName }));
+            }
             setTransaction(result.transaction);
             setStep(4);
         } else {
-            setError(result.error);
+            setError(result.error || 'Payment failed');
         }
     };
 
@@ -222,10 +232,14 @@ const ScanPay = () => {
                                 />
                                 <button
                                     onClick={() => handleLookup()}
-                                    disabled={!studentId}
-                                    className="btn-secondary px-6"
+                                    disabled={!studentId || lookupLoading}
+                                    className="btn-secondary px-6 flex items-center gap-2"
                                 >
-                                    Look Up
+                                    {lookupLoading ? (
+                                        <Loader2 className="w-4 h-4 animate-spin" />
+                                    ) : (
+                                        'Continue'
+                                    )}
                                 </button>
                             </div>
                         </div>
@@ -238,15 +252,11 @@ const ScanPay = () => {
                         {/* Student Info */}
                         <div className="bg-white p-4 rounded-xl border border-gray-100 flex items-center gap-4">
                             <div className="w-14 h-14 rounded-full bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center text-white font-bold text-lg">
-                                {getInitials(student.name)}
+                                <User className="w-6 h-6" />
                             </div>
                             <div className="flex-1">
-                                <p className="font-semibold text-gray-800">{student.name}</p>
-                                <p className="text-sm text-gray-500">{student.id}</p>
-                            </div>
-                            <div className="text-right">
-                                <p className="text-sm text-gray-500">Available</p>
-                                <p className="font-bold text-emerald-600">{formatCurrency(student.walletBalance)}</p>
+                                <p className="font-semibold text-gray-800">Student ID</p>
+                                <p className="text-lg font-mono text-gray-600">{student.studentId}</p>
                             </div>
                         </div>
 
@@ -304,21 +314,8 @@ const ScanPay = () => {
 
                             <div className="border-t border-gray-100 pt-4 space-y-4">
                                 <div className="flex items-center justify-between">
-                                    <span className="text-gray-500">From</span>
-                                    <div className="flex items-center gap-2">
-                                        <div className="w-8 h-8 rounded-full bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center text-white text-sm font-bold">
-                                            {getInitials(student.name)}
-                                        </div>
-                                        <span className="font-medium text-gray-800">{student.name}</span>
-                                    </div>
-                                </div>
-                                <div className="flex items-center justify-between">
                                     <span className="text-gray-500">Student ID</span>
-                                    <span className="font-medium text-gray-800">{student.id}</span>
-                                </div>
-                                <div className="flex items-center justify-between">
-                                    <span className="text-gray-500">Student Balance</span>
-                                    <span className="font-medium text-emerald-600">{formatCurrency(student.walletBalance)}</span>
+                                    <span className="font-mono font-medium text-gray-800">{student.studentId}</span>
                                 </div>
                                 {description && (
                                     <div className="flex items-center justify-between">
@@ -362,10 +359,10 @@ const ScanPay = () => {
 
                         <div className="text-center mb-6">
                             <p className="text-4xl font-bold text-emerald-600 mb-2">
-                                +{formatCurrency(transaction.amount)}
+                                +{formatCurrency(parseFloat(amount))}
                             </p>
                             <p className="text-gray-500">
-                                from {transaction.senderName}
+                                from {transaction.studentName || student?.studentId}
                             </p>
                         </div>
 

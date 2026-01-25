@@ -1,3 +1,4 @@
+import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useWallet } from '../../context/WalletContext';
@@ -10,7 +11,8 @@ import {
     ArrowRight,
     Wallet,
     ArrowUpRight,
-    ArrowDownLeft
+    ArrowDownLeft,
+    Loader2
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -18,15 +20,43 @@ import { Badge } from '@/components/ui/badge';
 import { formatCurrency, getGreeting, getRelativeTime } from '../../utils/helpers';
 
 const StudentDashboard = () => {
-    const { currentUser } = useAuth();
-    const { getRecentTransactions, getBalance } = useWallet();
+    const { currentUser, refreshCurrentUser } = useAuth();
+    const { getRecentTransactions, fetchWalletSummary, loading } = useWallet();
 
-    const recentTransactions = getRecentTransactions(5);
-    const balance = getBalance();
+    const [recentTransactions, setRecentTransactions] = useState([]);
+    const [walletSummary, setWalletSummary] = useState(null);
+    const [isLoading, setIsLoading] = useState(true);
 
-    const dailySpent = currentUser?.dailySpent || 0;
-    const dailyLimit = currentUser?.dailyLimit || 50000;
-    const dailyProgress = (dailySpent / dailyLimit) * 100;
+    // Fetch data on mount
+    useEffect(() => {
+        const loadData = async () => {
+            setIsLoading(true);
+            try {
+                // Fetch wallet summary and recent transactions
+                const [summary, transactions] = await Promise.all([
+                    fetchWalletSummary(),
+                    getRecentTransactions()
+                ]);
+
+                setWalletSummary(summary);
+                setRecentTransactions(transactions || []);
+            } catch (err) {
+                console.error('Failed to load dashboard data:', err);
+            }
+            setIsLoading(false);
+        };
+
+        loadData();
+        // Refresh user data
+        refreshCurrentUser();
+    }, [fetchWalletSummary, getRecentTransactions, refreshCurrentUser]);
+
+    const balance = currentUser?.walletBalance || 0;
+    const dailySpent = walletSummary?.dailySpent || 0;
+    const dailyLimit = walletSummary?.dailyLimit || currentUser?.dailyLimit || 50000;
+    const dailyProgress = dailyLimit > 0 ? (dailySpent / dailyLimit) * 100 : 0;
+    const monthSent = walletSummary?.monthSent || 0;
+    const monthReceived = walletSummary?.monthReceived || 0;
 
     const quickActions = [
         { label: 'Send Money', icon: Send, path: '/student/send', variant: 'default' },
@@ -34,6 +64,17 @@ const StudentDashboard = () => {
         { label: 'Show QR', icon: QrCode, path: '/student/qr', variant: 'secondary' },
         { label: 'History', icon: Clock, path: '/student/history', variant: 'secondary' },
     ];
+
+    if (isLoading) {
+        return (
+            <div className="py-6 flex items-center justify-center min-h-[50vh]">
+                <div className="text-center">
+                    <Loader2 className="h-8 w-8 animate-spin mx-auto mb-4 text-primary" />
+                    <p className="text-muted-foreground">Loading dashboard...</p>
+                </div>
+            </div>
+        );
+    }
 
     return (
         <div className="py-6 space-y-6">
@@ -157,7 +198,7 @@ const StudentDashboard = () => {
                             </div>
                             <div className="min-w-0">
                                 <p className="text-[10px] sm:text-xs text-muted-foreground">Received This Month</p>
-                                <p className="text-base sm:text-lg font-bold truncate">{formatCurrency(18500)}</p>
+                                <p className="text-base sm:text-lg font-bold truncate">{formatCurrency(monthReceived)}</p>
                             </div>
                         </div>
                     </CardContent>
@@ -170,7 +211,7 @@ const StudentDashboard = () => {
                             </div>
                             <div className="min-w-0">
                                 <p className="text-[10px] sm:text-xs text-muted-foreground">Spent This Month</p>
-                                <p className="text-base sm:text-lg font-bold truncate">{formatCurrency(12300)}</p>
+                                <p className="text-base sm:text-lg font-bold truncate">{formatCurrency(monthSent)}</p>
                             </div>
                         </div>
                     </CardContent>

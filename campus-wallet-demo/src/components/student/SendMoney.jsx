@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useWallet } from '../../context/WalletContext';
@@ -21,7 +21,7 @@ import { formatCurrency, validateAmount, getInitials } from '../../utils/helpers
 
 const SendMoney = () => {
     const navigate = useNavigate();
-    const { currentUser, getAllUsers, getUserById } = useAuth();
+    const { currentUser, getAllUsers } = useAuth();
     const { sendMoney, loading } = useWallet();
 
     const [step, setStep] = useState(1);
@@ -31,16 +31,34 @@ const SendMoney = () => {
     const [searchQuery, setSearchQuery] = useState('');
     const [error, setError] = useState('');
     const [transaction, setTransaction] = useState(null);
+    const [recipients, setRecipients] = useState([]);
+    const [loadingUsers, setLoadingUsers] = useState(true);
 
-    const recipients = getAllUsers().filter(user =>
-        user.id !== currentUser?.id &&
-        (user.role === 'student' || user.role === 'merchant') &&
-        user.status === 'active'
-    );
+    // Fetch users on mount
+    useEffect(() => {
+        const loadUsers = async () => {
+            setLoadingUsers(true);
+            try {
+                const users = await getAllUsers();
+                // Filter out current user and inactive users
+                const filteredUsers = (users || []).filter(user =>
+                    user.studentId !== currentUser?.studentId &&
+                    (user.role === 'student' || user.role === 'merchant') &&
+                    user.status === 'active'
+                );
+                setRecipients(filteredUsers);
+            } catch (err) {
+                console.error('Failed to load users:', err);
+            }
+            setLoadingUsers(false);
+        };
+
+        loadUsers();
+    }, [getAllUsers, currentUser]);
 
     const filteredRecipients = recipients.filter(user =>
         user.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        user.id.toLowerCase().includes(searchQuery.toLowerCase())
+        user.studentId.toLowerCase().includes(searchQuery.toLowerCase())
     );
 
     const handleSelectRecipient = (user) => {
@@ -67,7 +85,8 @@ const SendMoney = () => {
 
     const handleSend = async () => {
         setError('');
-        const result = await sendMoney(recipient.id, parseFloat(amount), description);
+        // Use studentId for API call as per user's requirement
+        const result = await sendMoney(recipient.studentId, parseFloat(amount), description);
 
         if (result.success) {
             setTransaction(result.transaction);
@@ -133,10 +152,15 @@ const SendMoney = () => {
 
                     <Card>
                         <CardContent className="p-0 divide-y max-h-80 sm:max-h-96 overflow-y-auto">
-                            {filteredRecipients.length > 0 ? (
+                            {loadingUsers ? (
+                                <div className="p-8 text-center">
+                                    <Loader2 className="h-6 w-6 animate-spin mx-auto mb-2" />
+                                    <p className="text-muted-foreground text-sm">Loading users...</p>
+                                </div>
+                            ) : filteredRecipients.length > 0 ? (
                                 filteredRecipients.slice(0, 8).map((user) => (
                                     <button
-                                        key={user.id}
+                                        key={user.id || user.studentId}
                                         onClick={() => handleSelectRecipient(user)}
                                         className="w-full p-3 sm:p-4 flex items-center gap-3 sm:gap-4 hover:bg-muted/50 transition-colors text-left"
                                     >
@@ -147,7 +171,7 @@ const SendMoney = () => {
                                         </Avatar>
                                         <div className="flex-1 min-w-0">
                                             <p className="font-medium text-sm sm:text-base truncate">{user.name}</p>
-                                            <p className="text-xs sm:text-sm text-muted-foreground">{user.id}</p>
+                                            <p className="text-xs sm:text-sm text-muted-foreground">{user.studentId}</p>
                                         </div>
                                         <Badge variant="secondary" className="text-xs capitalize">{user.role}</Badge>
                                     </button>
@@ -175,7 +199,7 @@ const SendMoney = () => {
                             </Avatar>
                             <div>
                                 <p className="font-medium text-sm sm:text-base">{recipient.name}</p>
-                                <p className="text-xs sm:text-sm text-muted-foreground">{recipient.id}</p>
+                                <p className="text-xs sm:text-sm text-muted-foreground">{recipient.studentId}</p>
                             </div>
                         </CardContent>
                     </Card>
@@ -292,7 +316,7 @@ const SendMoney = () => {
                         </div>
                         <div>
                             <p className="text-xl sm:text-2xl font-bold">{formatCurrency(transaction.amount)}</p>
-                            <p className="text-muted-foreground text-sm sm:text-base">sent to {transaction.receiverName}</p>
+                            <p className="text-muted-foreground text-sm sm:text-base">sent to {recipient?.name || transaction.receiverName}</p>
                         </div>
                         <div className="bg-muted rounded-lg p-3 sm:p-4">
                             <p className="text-xs sm:text-sm text-muted-foreground">Reference</p>

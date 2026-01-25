@@ -1,6 +1,5 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { initialUsers, findUserById, authenticateUser as authUser } from '../data/mockData';
-import { loadUsers, saveUsers, loadCurrentUser, saveCurrentUser, clearCurrentUser } from '../utils/localStorage';
+import { authAPI, adminAPI } from '../services/api';
 
 const AuthContext = createContext(null);
 
@@ -18,159 +17,172 @@ export const AuthProvider = ({ children }) => {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
 
-    // Initialize data on mount
+    // Initialize - check for existing session
     useEffect(() => {
-        const initializeData = () => {
-            // Load users from storage or use initial data
-            const storedUsers = loadUsers(initialUsers);
-            setUsers(storedUsers);
-
-            // Check for existing session
-            const storedUser = loadCurrentUser();
-            if (storedUser) {
-                // Verify user still exists and is active
-                const user = findUserById(storedUsers, storedUser.id);
-                if (user && user.status === 'active') {
-                    setCurrentUser(user);
-                } else {
-                    clearCurrentUser();
+        const initializeAuth = async () => {
+            if (authAPI.isAuthenticated()) {
+                try {
+                    const response = await authAPI.getMe();
+                    if (response.success) {
+                        setCurrentUser(response.user);
+                    } else {
+                        authAPI.logout();
+                    }
+                } catch (err) {
+                    console.error('Session validation failed:', err);
+                    authAPI.logout();
                 }
             }
             setLoading(false);
         };
 
-        initializeData();
+        initializeAuth();
     }, []);
 
     // Login function
-    const login = useCallback(async (id, pin) => {
+    const login = useCallback(async (studentId, pin) => {
         setError(null);
         setLoading(true);
 
-        // Simulate network delay
-        await new Promise(resolve => setTimeout(resolve, 800));
+        try {
+            const response = await authAPI.login(studentId.toUpperCase(), pin);
 
-        const result = authUser(users, id.toUpperCase(), pin);
-
-        if (result.success) {
-            // Update last login time
-            const updatedUser = {
-                ...result.user,
-                lastLogin: new Date().toISOString()
-            };
-
-            // Update users array
-            const updatedUsers = users.map(u =>
-                u.id === updatedUser.id ? updatedUser : u
-            );
-
-            setUsers(updatedUsers);
-            setCurrentUser(updatedUser);
-            saveUsers(updatedUsers);
-            saveCurrentUser(updatedUser);
+            if (response.success) {
+                setCurrentUser(response.user);
+                setLoading(false);
+                return { success: true, user: response.user };
+            } else {
+                setError(response.message);
+                setLoading(false);
+                return { success: false, error: response.message };
+            }
+        } catch (err) {
+            const errorMessage = err.message || 'Login failed';
+            setError(errorMessage);
             setLoading(false);
-            return { success: true, user: updatedUser };
-        } else {
-            setError(result.error);
-            setLoading(false);
-            return { success: false, error: result.error };
+            return { success: false, error: errorMessage };
         }
-    }, [users]);
+    }, []);
+
+    // Register function
+    const register = useCallback(async (userData) => {
+        setError(null);
+        setLoading(true);
+
+        try {
+            const response = await authAPI.register(userData);
+
+            if (response.success) {
+                setCurrentUser(response.user);
+                setLoading(false);
+                return { success: true, user: response.user };
+            } else {
+                setError(response.message);
+                setLoading(false);
+                return { success: false, error: response.message };
+            }
+        } catch (err) {
+            const errorMessage = err.message || 'Registration failed';
+            setError(errorMessage);
+            setLoading(false);
+            return { success: false, error: errorMessage };
+        }
+    }, []);
 
     // Logout function
     const logout = useCallback(() => {
+        authAPI.logout();
         setCurrentUser(null);
-        clearCurrentUser();
         setError(null);
     }, []);
 
-    // Update user data
-    const updateUser = useCallback((userId, updates) => {
-        const updatedUsers = users.map(u =>
-            u.id === userId ? { ...u, ...updates } : u
-        );
-        setUsers(updatedUsers);
-        saveUsers(updatedUsers);
-
-        // Update current user if it's the logged-in user
-        if (currentUser && currentUser.id === userId) {
-            const updatedCurrentUser = { ...currentUser, ...updates };
-            setCurrentUser(updatedCurrentUser);
-            saveCurrentUser(updatedCurrentUser);
+    // Update current user data (refresh from server)
+    const refreshCurrentUser = useCallback(async () => {
+        try {
+            const response = await authAPI.getMe();
+            if (response.success) {
+                setCurrentUser(response.user);
+                return response.user;
+            }
+        } catch (err) {
+            console.error('Failed to refresh user:', err);
         }
-    }, [users, currentUser]);
+        return null;
+    }, []);
 
     // Change PIN
-    const changePin = useCallback(async (userId, currentPin, newPin) => {
-        const user = findUserById(users, userId);
-        if (!user) return { success: false, error: 'User not found' };
-        if (user.pin !== currentPin) return { success: false, error: 'Current PIN is incorrect' };
-        if (newPin.length !== 4 || !/^\d+$/.test(newPin)) {
-            return { success: false, error: 'PIN must be 4 digits' };
+    const changePin = useCallback(async (currentPin, newPin) => {
+        try {
+            const response = await authAPI.changePin(currentPin, newPin);
+            return response;
+        } catch (err) {
+            return { success: false, error: err.message || 'Failed to change PIN' };
         }
+    }, []);
 
-        updateUser(userId, { pin: newPin });
-        return { success: true };
-    }, [users, updateUser]);
-
-    // Get user by ID
-    const getUserById = useCallback((id) => {
-        return findUserById(users, id);
-    }, [users]);
-
-    // Get all users (for admin)
-    const getAllUsers = useCallback(() => {
-        return users;
-    }, [users]);
-
-    // Toggle user status (for admin)
-    const toggleUserStatus = useCallback((userId) => {
-        const user = findUserById(users, userId);
-        if (!user) return { success: false, error: 'User not found' };
-
-        const newStatus = user.status === 'active' ? 'suspended' : 'active';
-        updateUser(userId, { status: newStatus });
-        return { success: true, status: newStatus };
-    }, [users, updateUser]);
-
-    // Add funds to user wallet (for admin)
-    const addFundsToUser = useCallback((userId, amount) => {
-        const user = findUserById(users, userId);
-        if (!user) return { success: false, error: 'User not found' };
-        if (!user.walletBalance && user.walletBalance !== 0) {
-            return { success: false, error: 'User does not have a wallet' };
+    // Get user by studentId (for lookups) - searches from loaded users or fetches
+    const getUserById = useCallback((studentId) => {
+        // First check if it's the current user
+        if (currentUser && currentUser.studentId === studentId) {
+            return currentUser;
         }
-
-        const newBalance = user.walletBalance + parseFloat(amount);
-        updateUser(userId, { walletBalance: newBalance });
-        return { success: true, newBalance };
-    }, [users, updateUser]);
-
-    // Refresh current user data from storage
-    const refreshCurrentUser = useCallback(() => {
-        if (currentUser) {
-            const user = findUserById(users, currentUser.id);
-            if (user) {
-                setCurrentUser(user);
-                saveCurrentUser(user);
-            }
-        }
+        // Look in loaded users array
+        return users.find(u => u.studentId === studentId);
     }, [currentUser, users]);
 
-    // Reset data to initial state
-    const resetData = useCallback(() => {
-        setUsers(initialUsers);
-        saveUsers(initialUsers);
-        if (currentUser) {
-            const user = findUserById(initialUsers, currentUser.id);
-            if (user) {
-                setCurrentUser(user);
-                saveCurrentUser(user);
+    // Get all users (for admin) or search users (for students/merchants)
+    const getAllUsers = useCallback(async () => {
+        try {
+            // Use admin endpoint for admins, auth endpoint for others
+            if (currentUser?.role === 'admin') {
+                const response = await adminAPI.getUsers(1, 100);
+                if (response.success) {
+                    setUsers(response.users || []);
+                    return response.users || [];
+                }
             } else {
-                logout();
+                // Use the new auth/users endpoint for students/merchants
+                const response = await authAPI.searchUsers('', 100);
+                if (response.success) {
+                    setUsers(response.users || []);
+                    return response.users || [];
+                }
             }
+        } catch (err) {
+            console.error('Failed to get users:', err);
         }
-    }, [currentUser, logout]);
+        return [];
+    }, [currentUser?.role]);
+
+    // Toggle user status (for admin)
+    const toggleUserStatus = useCallback(async (userId, newStatus) => {
+        try {
+            const response = await adminAPI.updateUserStatus(userId, newStatus);
+            if (response.success) {
+                // Update local users array
+                setUsers(prev => prev.map(u =>
+                    u.id === userId ? { ...u, status: newStatus } : u
+                ));
+            }
+            return response;
+        } catch (err) {
+            return { success: false, error: err.message };
+        }
+    }, []);
+
+    // Add funds to user wallet (for admin)
+    const addFundsToUser = useCallback(async (userId, amount) => {
+        try {
+            const response = await adminAPI.addFundsToUser(userId, amount);
+            if (response.success) {
+                // Refresh user list to get updated balance
+                await getAllUsers();
+            }
+            return response;
+        } catch (err) {
+            return { success: false, error: err.message };
+        }
+    }, [getAllUsers]);
 
     const value = {
         currentUser,
@@ -179,15 +191,14 @@ export const AuthProvider = ({ children }) => {
         error,
         isAuthenticated: !!currentUser,
         login,
+        register,
         logout,
-        updateUser,
         changePin,
         getUserById,
         getAllUsers,
         toggleUserStatus,
         addFundsToUser,
         refreshCurrentUser,
-        resetData,
         setUsers,
     };
 

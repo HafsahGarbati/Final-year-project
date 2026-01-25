@@ -14,6 +14,7 @@ import SendMoney from './components/student/SendMoney';
 import TransactionHistory from './components/student/TransactionHistory';
 import QRCodeDisplay from './components/student/QRCodeDisplay';
 import Profile from './components/student/Profile';
+import LoadFunds from './components/student/LoadFunds';
 
 // Merchant components
 import MerchantDashboard from './components/merchant/MerchantDashboard';
@@ -160,8 +161,8 @@ const AppRoutes = () => {
         path="/student/load"
         element={
           <ProtectedRoute allowedRoles={['student']}>
-            <DashboardLayout>
-              <StudentDashboard />
+            <DashboardLayout maxWidth="max-w-lg">
+              <LoadFunds />
             </DashboardLayout>
           </ProtectedRoute>
         }

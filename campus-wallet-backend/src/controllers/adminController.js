@@ -143,15 +143,59 @@ exports.updateUserStatus = async (req, res) => {
 
 /**
  * @route   POST /api/admin/users/:id/add-funds
- * @desc    Add funds to user wallet (admin credit)
+ * @desc    Add funds to user wallet (Admin BUK-Coin disbursement)
  * @access  Private (Admin only)
+ * 
+ * This endpoint "mints" digital currency by verifying physical cash receipt
+ * and crediting the corresponding amount to a student's wallet.
+ * 
+ * Security Features:
+ * - Row-level locking prevents race conditions
+ * - Role-based access (admin only via middleware)
+ * - Full audit trail with receipt number and IP address
+ * - Wallet status check prevents loading to frozen accounts
  */
 exports.addFundsToUser = async (req, res) => {
     const t = await sequelize.transaction();
 
     try {
-        const { amount, reason } = req.body;
+        const { amount, reason, receiptNumber } = req.body;
         const numAmount = parseFloat(amount);
+
+        // Import constants for validation
+        const { MIN_LOAD_AMOUNT, MAX_LOAD_AMOUNT } = require('../config/constants');
+        const { generateTransactionRef } = require('../utils/helpers');
+
+        // ===== VALIDATION =====
+
+        // Validate amount is a valid number
+        if (isNaN(numAmount) || numAmount <= 0) {
+            await t.rollback();
+            return res.status(400).json({
+                success: false,
+                message: 'Invalid amount specified'
+            });
+        }
+
+        // Validate amount is within allowed limits
+        if (numAmount < MIN_LOAD_AMOUNT || numAmount > MAX_LOAD_AMOUNT) {
+            await t.rollback();
+            return res.status(400).json({
+                success: false,
+                message: `Amount must be between ₦${MIN_LOAD_AMOUNT.toLocaleString()} and ₦${MAX_LOAD_AMOUNT.toLocaleString()}`
+            });
+        }
+
+        // Validate reason is provided
+        if (!reason || reason.trim().length === 0) {
+            await t.rollback();
+            return res.status(400).json({
+                success: false,
+                message: 'Reason for fund disbursement is required'
+            });
+        }
+
+        // ===== FIND USER =====
 
         const user = await User.findByPk(req.params.id);
         if (!user) {
@@ -162,44 +206,107 @@ exports.addFundsToUser = async (req, res) => {
             });
         }
 
+        // Prevent loading funds to admin accounts
+        if (user.role === 'admin') {
+            await t.rollback();
+            return res.status(403).json({
+                success: false,
+                message: 'Cannot add funds to admin accounts'
+            });
+        }
+
+        // ===== GET WALLET WITH ROW-LEVEL LOCK =====
+
         const wallet = await Wallet.findOne({
             where: { userId: user.id },
             transaction: t,
-            lock: t.LOCK.UPDATE
+            lock: t.LOCK.UPDATE  // PostgreSQL FOR UPDATE lock
         });
 
-        wallet.balance = parseFloat(wallet.balance) + numAmount;
+        if (!wallet) {
+            await t.rollback();
+            return res.status(404).json({
+                success: false,
+                message: 'User wallet not found'
+            });
+        }
+
+        // Check wallet status - prevent loading to frozen wallets
+        if (wallet.status === 'frozen') {
+            await t.rollback();
+            return res.status(403).json({
+                success: false,
+                message: 'Cannot add funds to a frozen wallet'
+            });
+        }
+
+        // ===== UPDATE WALLET BALANCE =====
+
+        const previousBalance = parseFloat(wallet.balance);
+        wallet.balance = previousBalance + numAmount;
+        wallet.version = wallet.version + 1;  // Optimistic locking version increment
         await wallet.save({ transaction: t });
 
-        // Create transaction record
-        const { generateTransactionRef } = require('../utils/helpers');
+        // ===== CREATE AUDIT TRANSACTION RECORD =====
+
+        // Get admin's IP address for audit trail
+        const ipAddress = req.headers['x-forwarded-for'] ||
+            req.connection?.remoteAddress ||
+            req.socket?.remoteAddress ||
+            'unknown';
+
+        const transactionRef = generateTransactionRef();
+
         await Transaction.create({
-            transactionRef: generateTransactionRef(),
+            transactionRef,
             senderId: req.user.id,
-            senderName: 'Admin Credit',
+            senderName: `Admin: ${req.user.name}`,
             receiverId: user.id,
             receiverName: user.name,
             amount: numAmount,
             fee: 0,
             type: 'load',
             status: 'completed',
-            description: reason || 'Admin credit',
-            category: 'Admin',
+            description: reason.trim(),
+            category: 'Admin Disbursement',
+            metadata: {
+                receiptNumber: receiptNumber || null,
+                adminId: req.user.id,
+                adminStudentId: req.user.studentId,
+                adminName: req.user.name,
+                ipAddress: ipAddress,
+                previousBalance: previousBalance,
+                newBalance: parseFloat(wallet.balance),
+                disbursementTimestamp: new Date().toISOString()
+            },
             completedAt: new Date()
         }, { transaction: t });
 
+        // ===== COMMIT TRANSACTION =====
+
         await t.commit();
 
+        // Return success response
         res.json({
             success: true,
-            message: 'Funds added successfully',
-            newBalance: parseFloat(wallet.balance)
+            message: `Successfully disbursed ₦${numAmount.toLocaleString()} to ${user.name}`,
+            disbursement: {
+                transactionRef,
+                recipientId: user.studentId,
+                recipientName: user.name,
+                amount: numAmount,
+                previousBalance: previousBalance,
+                newBalance: parseFloat(wallet.balance),
+                receiptNumber: receiptNumber || null,
+                timestamp: new Date().toISOString()
+            }
         });
     } catch (error) {
         await t.rollback();
+        console.error('Admin fund disbursement error:', error);
         res.status(500).json({
             success: false,
-            message: error.message
+            message: 'Failed to disburse funds. Please try again.'
         });
     }
 };

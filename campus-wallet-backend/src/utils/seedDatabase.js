@@ -18,62 +18,62 @@ async function seedDatabase() {
         await sequelize.sync({ force: true });
         console.log('✅ Database synced');
 
-        // Hash PIN
-        const hashedPin = await bcrypt.hash('1234', 10);
+        // Use plain PIN - User model hook will hash it
+        const plainPin = '1234';
 
         // Create Students
         const students = await User.bulkCreate([
             {
                 studentId: 'STU001',
-                name: 'John Doe',
-                email: 'john.doe@campus.edu',
+                name: 'Amatullah Isah',
+                email: 'amatullah.isah@campus.edu',
                 phone: '08012345678',
-                pin: hashedPin,
+                pin: plainPin,
                 role: 'student',
                 status: 'active',
                 dailyLimit: 50000
             },
             {
                 studentId: 'STU002',
-                name: 'Sarah Johnson',
-                email: 'sarah.j@campus.edu',
+                name: 'Chidinma Okonkwo',
+                email: 'chidinma.o@campus.edu',
                 phone: '08023456789',
-                pin: hashedPin,
+                pin: plainPin,
                 role: 'student',
                 status: 'active',
                 dailyLimit: 50000
             },
             {
                 studentId: 'STU003',
-                name: 'Michael Chen',
-                email: 'michael.c@campus.edu',
+                name: 'Musa Abdullahi',
+                email: 'musa.a@campus.edu',
                 phone: '08034567890',
-                pin: hashedPin,
+                pin: plainPin,
                 role: 'student',
                 status: 'active',
                 dailyLimit: 50000
             },
             {
                 studentId: 'STU004',
-                name: 'Emily Brown',
-                email: 'emily.b@campus.edu',
+                name: 'Fatima Bello',
+                email: 'fatima.b@campus.edu',
                 phone: '08045678901',
-                pin: hashedPin,
+                pin: plainPin,
                 role: 'student',
                 status: 'active',
                 dailyLimit: 50000
             },
             {
                 studentId: 'STU005',
-                name: 'David Wilson',
-                email: 'david.w@campus.edu',
+                name: 'Oluwaseun Adeyemi',
+                email: 'oluwaseun.a@campus.edu',
                 phone: '08056789012',
-                pin: hashedPin,
+                pin: plainPin,
                 role: 'student',
                 status: 'suspended',
                 dailyLimit: 50000
             }
-        ]);
+        ], { individualHooks: true });
         console.log(`✅ Created ${students.length} students`);
 
         // Create student wallets
@@ -93,7 +93,7 @@ async function seedDatabase() {
                 name: 'Campus Cafeteria',
                 email: 'cafeteria@campus.edu',
                 phone: '08067890123',
-                pin: hashedPin,
+                pin: plainPin,
                 role: 'merchant',
                 status: 'active'
             },
@@ -102,7 +102,7 @@ async function seedDatabase() {
                 name: 'Campus Bookstore',
                 email: 'bookstore@campus.edu',
                 phone: '08078901234',
-                pin: hashedPin,
+                pin: plainPin,
                 role: 'merchant',
                 status: 'active'
             },
@@ -111,7 +111,7 @@ async function seedDatabase() {
                 name: 'Print & Copy Center',
                 email: 'printcenter@campus.edu',
                 phone: '08089012345',
-                pin: hashedPin,
+                pin: plainPin,
                 role: 'merchant',
                 status: 'active'
             },
@@ -120,11 +120,11 @@ async function seedDatabase() {
                 name: 'Campus Pharmacy',
                 email: 'pharmacy@campus.edu',
                 phone: '08090123456',
-                pin: hashedPin,
+                pin: plainPin,
                 role: 'merchant',
                 status: 'active'
             }
-        ]);
+        ], { individualHooks: true });
         console.log(`✅ Created ${merchants.length} merchants`);
 
         // Create merchant wallets and profiles
@@ -173,7 +173,7 @@ async function seedDatabase() {
             name: 'System Administrator',
             email: 'admin@campus.edu',
             phone: '08001234567',
-            pin: hashedPin,
+            pin: plainPin,
             role: 'admin',
             status: 'active'
         });
@@ -188,7 +188,7 @@ async function seedDatabase() {
             {
                 transactionRef: generateRef(),
                 senderId: students[0].id,
-                senderName: 'John Doe',
+                senderName: 'Amatullah Isah',
                 receiverId: merchants[0].id,
                 receiverName: 'Campus Cafeteria',
                 amount: 1500,
@@ -202,7 +202,7 @@ async function seedDatabase() {
             {
                 transactionRef: generateRef(),
                 senderId: students[1].id,
-                senderName: 'Sarah Johnson',
+                senderName: 'Chidinma Okonkwo',
                 receiverId: merchants[1].id,
                 receiverName: 'Campus Bookstore',
                 amount: 4500,
@@ -216,9 +216,9 @@ async function seedDatabase() {
             {
                 transactionRef: generateRef(),
                 senderId: students[0].id,
-                senderName: 'John Doe',
+                senderName: 'Amatullah Isah',
                 receiverId: students[1].id,
-                receiverName: 'Sarah Johnson',
+                receiverName: 'Chidinma Okonkwo',
                 amount: 2000,
                 fee: 0,
                 type: 'transfer',
@@ -230,7 +230,7 @@ async function seedDatabase() {
             {
                 transactionRef: generateRef(),
                 senderId: students[2].id,
-                senderName: 'Michael Chen',
+                senderName: 'Musa Abdullahi',
                 receiverId: merchants[0].id,
                 receiverName: 'Campus Cafeteria',
                 amount: 800,
@@ -244,7 +244,7 @@ async function seedDatabase() {
             {
                 transactionRef: generateRef(),
                 senderId: students[3].id,
-                senderName: 'Emily Brown',
+                senderName: 'Fatima Bello',
                 receiverId: merchants[2].id,
                 receiverName: 'Print & Copy Center',
                 amount: 350,

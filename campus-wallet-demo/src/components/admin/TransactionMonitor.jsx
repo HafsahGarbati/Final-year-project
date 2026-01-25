@@ -1,12 +1,13 @@
-import { useState, useMemo } from 'react';
-import { useWallet } from '../../context/WalletContext';
+import { useState, useMemo, useEffect } from 'react';
+import { adminAPI } from '../../services/api';
 import {
     Search,
     Filter,
     Activity,
     ChevronLeft,
     ChevronRight,
-    RefreshCw
+    RefreshCw,
+    Loader2
 } from 'lucide-react';
 import TransactionCard from '../shared/TransactionCard';
 import Modal from '../shared/Modal';
@@ -14,16 +15,52 @@ import { EmptyState } from '../shared/LoadingSpinner';
 import { formatCurrency, formatDate } from '../../utils/helpers';
 
 const TransactionMonitor = () => {
-    const { getAllTransactions } = useWallet();
-
     const [searchQuery, setSearchQuery] = useState('');
     const [filterType, setFilterType] = useState('all');
     const [filterStatus, setFilterStatus] = useState('all');
     const [selectedTransaction, setSelectedTransaction] = useState(null);
     const [currentPage, setCurrentPage] = useState(1);
+    const [loading, setLoading] = useState(true);
+    const [allTransactions, setAllTransactions] = useState([]);
     const itemsPerPage = 15;
 
-    const allTransactions = getAllTransactions(500);
+    // Load transactions on mount
+    const loadTransactions = async () => {
+        setLoading(true);
+        try {
+            const response = await adminAPI.getTransactions(1, 500);
+            if (response.success) {
+                // Map API response to match component expectations
+                const mappedTransactions = (response.transactions || []).map(txn => ({
+                    id: txn.id,
+                    ref: txn.transactionRef,
+                    senderId: txn.senderId,
+                    senderName: txn.senderName,
+                    receiverId: txn.receiverId,
+                    receiverName: txn.receiverName,
+                    amount: parseFloat(txn.amount),
+                    fee: parseFloat(txn.fee || 0),
+                    type: txn.type,
+                    status: txn.status,
+                    description: txn.description,
+                    timestamp: txn.completedAt || txn.createdAt,
+                    category: txn.category
+                }));
+                setAllTransactions(mappedTransactions);
+            } else {
+                setAllTransactions([]);
+            }
+        } catch (error) {
+            console.error('Failed to load transactions:', error);
+            setAllTransactions([]);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    useEffect(() => {
+        loadTransactions();
+    }, []);
 
     // Filter transactions
     const filteredTransactions = useMemo(() => {
@@ -78,6 +115,17 @@ const TransactionMonitor = () => {
         { id: 'failed', label: 'Failed' },
     ];
 
+    if (loading) {
+        return (
+            <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+                <div className="text-center">
+                    <Loader2 className="h-8 w-8 animate-spin mx-auto text-primary" />
+                    <p className="mt-2 text-muted-foreground">Loading transactions...</p>
+                </div>
+            </div>
+        );
+    }
+
     return (
         <div className="min-h-screen bg-gray-50 pb-8">
             <div className="max-w-6xl mx-auto px-4 py-6">
@@ -87,7 +135,10 @@ const TransactionMonitor = () => {
                         <h1 className="text-2xl font-bold text-gray-800">Transaction Monitor</h1>
                         <p className="text-gray-500">{stats.count} transactions</p>
                     </div>
-                    <button className="btn-secondary flex items-center gap-2">
+                    <button
+                        onClick={loadTransactions}
+                        className="btn-secondary flex items-center gap-2"
+                    >
                         <RefreshCw className="w-4 h-4" />
                         Refresh
                     </button>
@@ -141,8 +192,8 @@ const TransactionMonitor = () => {
                                         setCurrentPage(1);
                                     }}
                                     className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${filterType === filter.id
-                                            ? 'bg-blue-500 text-white'
-                                            : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                                        ? 'bg-blue-500 text-white'
+                                        : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                                         }`}
                                 >
                                     {filter.label}
@@ -158,8 +209,8 @@ const TransactionMonitor = () => {
                                         setCurrentPage(1);
                                     }}
                                     className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${filterStatus === filter.id
-                                            ? 'bg-blue-500 text-white'
-                                            : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                                        ? 'bg-blue-500 text-white'
+                                        : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                                         }`}
                                 >
                                     {filter.label}
@@ -262,3 +313,4 @@ const TransactionMonitor = () => {
 };
 
 export default TransactionMonitor;
+

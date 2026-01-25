@@ -217,3 +217,48 @@ exports.changePin = async (req, res) => {
         });
     }
 };
+
+/**
+ * @route   GET /api/auth/users
+ * @desc    Search users (for Send Money feature) - accessible to any authenticated user
+ * @access  Private
+ */
+exports.searchUsers = async (req, res) => {
+    try {
+        const { search = '', limit = 50 } = req.query;
+        const { Op } = require('sequelize');
+
+        // Build where clause - only active students and merchants, exclude current user
+        const whereClause = {
+            status: 'active',
+            role: { [Op.in]: ['student', 'merchant'] },
+            id: { [Op.ne]: req.user.id } // Exclude current user
+        };
+
+        // Add search filter if provided
+        if (search) {
+            whereClause[Op.or] = [
+                { name: { [Op.iLike]: `%${search}%` } },
+                { studentId: { [Op.iLike]: `%${search}%` } }
+            ];
+        }
+
+        const users = await User.findAll({
+            where: whereClause,
+            attributes: ['id', 'studentId', 'name', 'role', 'status'], // Only safe public data
+            limit: parseInt(limit),
+            order: [['name', 'ASC']]
+        });
+
+        res.json({
+            success: true,
+            users
+        });
+    } catch (error) {
+        console.error('Search users error:', error);
+        res.status(500).json({
+            success: false,
+            message: error.message
+        });
+    }
+};

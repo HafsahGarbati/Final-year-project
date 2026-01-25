@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useWallet } from '../../context/WalletContext';
 import {
@@ -8,7 +8,8 @@ import {
     Users,
     Download,
     ChevronLeft,
-    ChevronRight
+    ChevronRight,
+    Loader2
 } from 'lucide-react';
 import TransactionCard from '../shared/TransactionCard';
 import { EmptyState } from '../shared/LoadingSpinner';
@@ -16,14 +17,16 @@ import { formatCurrency, formatDateShort } from '../../utils/helpers';
 
 const SalesReport = () => {
     const { currentUser } = useAuth();
-    const { getMerchantSales, getTransactionHistory } = useWallet();
+    const { getMerchantSales } = useWallet();
 
     const [dateRange, setDateRange] = useState('today'); // today, week, month
     const [currentPage, setCurrentPage] = useState(1);
+    const [loading, setLoading] = useState(true);
+    const [salesData, setSalesData] = useState({ total: 0, count: 0, transactions: [] });
     const itemsPerPage = 10;
 
     // Calculate date ranges
-    const getDateRange = (range) => {
+    const getDateRange = useCallback((range) => {
         const now = new Date();
         let start, end = now;
 
@@ -43,10 +46,26 @@ const SalesReport = () => {
         }
 
         return { start, end };
-    };
+    }, []);
 
-    const { start, end } = getDateRange(dateRange);
-    const salesData = getMerchantSales(currentUser?.id, start, end);
+    // Load sales data when date range changes
+    useEffect(() => {
+        const loadSalesData = async () => {
+            setLoading(true);
+            try {
+                const { start, end } = getDateRange(dateRange);
+                const data = await getMerchantSales(start, end);
+                setSalesData(data || { total: 0, count: 0, transactions: [] });
+            } catch (error) {
+                console.error('Failed to load sales data:', error);
+                setSalesData({ total: 0, count: 0, transactions: [] });
+            } finally {
+                setLoading(false);
+            }
+        };
+
+        loadSalesData();
+    }, [dateRange, getMerchantSales, getDateRange]);
 
     // Get unique customers
     const uniqueCustomers = useMemo(() => {
@@ -104,6 +123,17 @@ const SalesReport = () => {
         },
     ];
 
+    if (loading) {
+        return (
+            <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+                <div className="text-center">
+                    <Loader2 className="h-8 w-8 animate-spin mx-auto text-primary" />
+                    <p className="mt-2 text-muted-foreground">Loading sales data...</p>
+                </div>
+            </div>
+        );
+    }
+
     return (
         <div className="min-h-screen bg-gray-50 pb-8">
             <div className="max-w-4xl mx-auto px-4 py-6">
@@ -134,8 +164,8 @@ const SalesReport = () => {
                                     setCurrentPage(1);
                                 }}
                                 className={`flex-1 py-2 rounded-lg font-medium transition-colors ${dateRange === btn.id
-                                        ? 'bg-blue-500 text-white'
-                                        : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                                    ? 'bg-blue-500 text-white'
+                                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                                     }`}
                             >
                                 {btn.label}
@@ -232,3 +262,4 @@ const SalesReport = () => {
 };
 
 export default SalesReport;
+

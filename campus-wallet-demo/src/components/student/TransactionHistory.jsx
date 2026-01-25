@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useWallet } from '../../context/WalletContext';
 import {
@@ -7,7 +7,8 @@ import {
     ArrowDownLeft,
     ChevronLeft,
     ChevronRight,
-    Filter
+    Filter,
+    Loader2
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -20,15 +21,26 @@ import { formatCurrency, formatDate, getRelativeTime } from '../../utils/helpers
 
 const TransactionHistory = () => {
     const { currentUser } = useAuth();
-    const { getTransactionHistory } = useWallet();
+    const { getTransactionHistory, loading } = useWallet();
 
     const [searchQuery, setSearchQuery] = useState('');
     const [filterType, setFilterType] = useState('all');
     const [selectedTransaction, setSelectedTransaction] = useState(null);
     const [currentPage, setCurrentPage] = useState(1);
+    const [allTransactions, setAllTransactions] = useState([]);
+    const [isLoading, setIsLoading] = useState(true);
     const itemsPerPage = 10;
 
-    const allTransactions = getTransactionHistory(currentUser?.id, 100);
+    // Load transactions on mount
+    useEffect(() => {
+        const loadTransactions = async () => {
+            setIsLoading(true);
+            const result = await getTransactionHistory(1, 100);
+            setAllTransactions(result.transactions || []);
+            setIsLoading(false);
+        };
+        loadTransactions();
+    }, [getTransactionHistory]);
 
     const filteredTransactions = useMemo(() => {
         return allTransactions.filter(txn => {
@@ -68,6 +80,18 @@ const TransactionHistory = () => {
         { id: 'sent', label: 'Sent' },
         { id: 'received', label: 'Received' },
     ];
+
+    // Show loading state
+    if (isLoading) {
+        return (
+            <div className="py-6 flex items-center justify-center min-h-[400px]">
+                <div className="text-center">
+                    <Loader2 className="h-8 w-8 animate-spin mx-auto mb-3 text-primary" />
+                    <p className="text-muted-foreground">Loading transactions...</p>
+                </div>
+            </div>
+        );
+    }
 
     return (
         <div className="py-6 space-y-5 sm:space-y-6">

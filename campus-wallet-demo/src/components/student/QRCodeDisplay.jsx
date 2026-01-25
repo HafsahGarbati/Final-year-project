@@ -40,7 +40,8 @@ const QRCodeDisplay = () => {
     };
 
     const handleCopyId = () => {
-        navigator.clipboard.writeText(currentUser?.id || '');
+        // Copy the real UUID for scanning/payment
+        navigator.clipboard.writeText(currentUser?.id || currentUser?.studentId || '');
         setCopied(true);
         setTimeout(() => setCopied(false), 2000);
     };

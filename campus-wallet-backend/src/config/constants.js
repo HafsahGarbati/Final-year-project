@@ -4,6 +4,10 @@ module.exports = {
     MAX_TRANSACTION_AMOUNT: 50000,
     DEFAULT_DAILY_LIMIT: 50000,
 
+    // Admin Fund Loading limits (BUK-Coin minting)
+    MIN_LOAD_AMOUNT: 100,       // Minimum cash deposit
+    MAX_LOAD_AMOUNT: 500000,    // Maximum single deposit
+
     // Fees
     FREE_DAILY_TRANSACTIONS: 5,
     TRANSACTION_FEE: 5,
