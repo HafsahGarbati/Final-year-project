@@ -25,6 +25,7 @@ const ScanPay = () => {
     const [student, setStudent] = useState(null);
     const [amount, setAmount] = useState('');
     const [description, setDescription] = useState('');
+    const [pin, setPin] = useState('');
     const [error, setError] = useState('');
     const [transaction, setTransaction] = useState(null);
     const [loading, setLoading] = useState(false);
@@ -81,6 +82,7 @@ const ScanPay = () => {
         try {
             const result = await api.post('/merchants/process-payment', {
                 studentId: student.studentId,
+                pin,
                 amount: parseFloat(amount),
                 description: description.trim() || `Payment at ${currentUser?.name}`
             });
@@ -92,6 +94,7 @@ const ScanPay = () => {
                 ? 'We lost the connection and cannot tell whether this went through. Check your sales before trying again.'
                 : error.message);
         } finally {
+            setPin(''); // never keep a student's PIN on the merchant's device
             setLoading(false);
         }
     };
@@ -113,7 +116,12 @@ const ScanPay = () => {
                 {/* Header */}
                 <div className="flex items-center gap-4 mb-6">
                     <button
-                        onClick={() => step > 1 && step < 4 ? setStep(step - 1) : navigate('/merchant/dashboard')}
+                        onClick={() => {
+                            setPin('');
+                            setError('');
+                            if (step > 1 && step < 4) setStep(step - 1);
+                            else navigate('/merchant/dashboard');
+                        }}
                         className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
                     >
                         <ArrowLeft className="w-5 h-5 text-gray-600" />
@@ -322,9 +330,36 @@ const ScanPay = () => {
                             </div>
                         </div>
 
+                        <form
+                            id="approve-payment"
+                            onSubmit={(e) => {
+                                e.preventDefault();
+                                handlePayment();
+                            }}
+                            className="bg-white rounded-xl border border-gray-100 p-6 text-center"
+                        >
+                            <label htmlFor="student-pin" className="block font-medium text-gray-800">
+                                {student.name}, enter your PIN to approve
+                            </label>
+                            <p className="text-sm text-gray-500 mb-4">Hand the device to the student</p>
+                            <input
+                                id="student-pin"
+                                type="password"
+                                inputMode="numeric"
+                                autoComplete="one-time-code"
+                                maxLength={4}
+                                value={pin}
+                                onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
+                                placeholder="••••"
+                                className="input-field max-w-40 text-center text-2xl tracking-widest"
+                                autoFocus
+                            />
+                        </form>
+
                         <button
-                            onClick={handlePayment}
-                            disabled={loading}
+                            type="submit"
+                            form="approve-payment"
+                            disabled={loading || pin.length !== 4}
                             className="w-full btn-success py-4 text-lg flex items-center justify-center gap-2"
                         >
                             {loading ? (

@@ -1,18 +1,21 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { Wallet, Eye, EyeOff, Loader2, User, Store, Shield } from 'lucide-react';
+import { Eye, EyeOff, Loader2, User, Store, Shield } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import SignupForm from './SignupForm';
 
 const Login = () => {
     const navigate = useNavigate();
     const { login } = useAuth();
     const [loading, setLoading] = useState(false);
 
+    const [signingUp, setSigningUp] = useState(false);
+    const [notice, setNotice] = useState('');
     const [activeTab, setActiveTab] = useState('student');
     const [userId, setUserId] = useState('');
     const [pin, setPin] = useState('');
@@ -21,8 +24,8 @@ const Login = () => {
 
     const demoCredentials = {
         student: [
-            { id: 'STU001', name: 'John Doe' },
-            { id: 'STU002', name: 'Sarah Johnson' },
+            { id: 'STU001', name: 'Amatullah Isah' },
+            { id: 'STU002', name: 'Chidinma Okonkwo' },
         ],
         merchant: [
             { id: 'MER001', name: 'Campus Cafeteria' },
@@ -64,10 +67,22 @@ const Login = () => {
         setError('');
     };
 
+    const openSignup = () => {
+        setError('');
+        setNotice('');
+        setSigningUp(true);
+    };
+
+    const closeSignup = (message) => {
+        setNotice(message);
+        setSigningUp(false);
+    };
+
+    // Admins can't sign themselves up
     const tabIcons = {
         student: User,
         merchant: Store,
-        admin: Shield,
+        ...(!signingUp && { admin: Shield }),
     };
 
     return (
@@ -77,19 +92,21 @@ const Login = () => {
                 <div className="flex flex-col items-center mb-8">
                     <img src="/Logo.png" alt="BUK Pay" className="h-16 w-16 rounded-xl mb-4 object-contain" />
                     <h1 className="text-2xl font-bold">BUK Pay</h1>
-                    <p className="text-muted-foreground">Sign in to your account</p>
+                    <p className="text-muted-foreground">{signingUp ? 'Create a new account' : 'Sign in to your account'}</p>
                 </div>
 
                 <Card>
                     <CardHeader className="space-y-1 pb-4">
-                        <CardTitle className="text-xl text-center">Welcome back</CardTitle>
+                        <CardTitle className="text-xl text-center">{signingUp ? 'Get started' : 'Welcome back'}</CardTitle>
                         <CardDescription className="text-center">
-                            Choose your account type and enter your credentials
+                            {signingUp
+                                ? 'Choose your account type and fill in your details'
+                                : 'Choose your account type and enter your credentials'}
                         </CardDescription>
                     </CardHeader>
                     <CardContent>
                         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-                            <TabsList className="grid w-full grid-cols-3 mb-6">
+                            <TabsList className={`grid w-full mb-6 ${signingUp ? 'grid-cols-2' : 'grid-cols-3'}`}>
                                 {Object.entries(tabIcons).map(([key, Icon]) => (
                                     <TabsTrigger key={key} value={key} className="capitalize gap-2">
                                         <Icon className="h-4 w-4" />
@@ -98,9 +115,14 @@ const Login = () => {
                                 ))}
                             </TabsList>
 
-                            {['student', 'merchant', 'admin'].map((role) => (
+                            {Object.keys(tabIcons).map((role) => (
                                 <TabsContent key={role} value={role}>
-                                    <form onSubmit={handleLogin} className="space-y-4">
+                                    {signingUp ? <SignupForm role={role} onDone={closeSignup} /> : <form onSubmit={handleLogin} className="space-y-4">
+                                        {notice && (
+                                            <Alert>
+                                                <AlertDescription>{notice}</AlertDescription>
+                                            </Alert>
+                                        )}
                                         {error && (
                                             <Alert variant="destructive">
                                                 <AlertDescription>{error}</AlertDescription>
@@ -177,16 +199,24 @@ const Login = () => {
                                                 ))}
                                             </div>
                                         </div>
-                                    </form>
+
+                                        {role !== 'admin' && (
+                                            <div className="text-center">
+                                                <Button type="button" variant="link" onClick={openSignup}>
+                                                    Don't have an account? Sign up
+                                                </Button>
+                                            </div>
+                                        )}
+                                    </form>}
                                 </TabsContent>
                             ))}
                         </Tabs>
                     </CardContent>
                 </Card>
 
-                <p className="text-center text-sm text-muted-foreground mt-6">
+                {!signingUp && <p className="text-center text-sm text-muted-foreground mt-6">
                     Demo PIN for all accounts: <code className="bg-muted px-1.5 py-0.5 rounded">1234</code>
-                </p>
+                </p>}
             </div>
         </div>
     );

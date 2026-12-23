@@ -40,8 +40,8 @@ const call = async (method, path, { as, body } = {}) => {
 };
 const send = (as, receiverStudentId, amount) =>
     call('POST', '/api/transactions/send', { as, body: { receiverStudentId, amount } });
-const charge = (studentId, amount) =>
-    call('POST', '/api/merchants/process-payment', { as: shop, body: { studentId, amount } });
+const charge = (studentId, amount, pin = '1234') =>
+    call('POST', '/api/merchants/process-payment', { as: shop, body: { studentId, amount, pin } });
 const balance = async (user) =>
     Number((await Wallet.findOne({ where: { userId: user.id } })).balance);
 
@@ -176,7 +176,7 @@ test('sales revenue excludes fees that the sender paid', async () => {
 });
 
 test('admin top-ups must be a positive amount', async () => {
-    const add = (amount) => call('POST', `/api/admin/users/${bob.id}/add-funds`, { as: admin, body: { amount } });
+    const add = (amount) => call('POST', `/api/admin/users/${bob.id}/add-funds`, { as: admin, body: { amount, reason: 'Cash' } });
     for (const bad of ['abc', -5, 0, null, 'NaN']) assert.equal((await add(bad)).status, 400, String(bad));
     assert.equal((await add(250.5)).newBalance, 10250.5);
     assert.equal(await balance(bob), 10250.5);
@@ -225,7 +225,7 @@ test('recipient search and student lookup expose no private data', async () => {
 test('history filters, searches and totals', async () => {
     await send(alice, 'BOB', 100);
     await send(bob, 'ALICE', 30);
-    await call('POST', `/api/admin/users/${alice.id}/add-funds`, { as: admin, body: { amount: 500 } });
+    await call('POST', `/api/admin/users/${alice.id}/add-funds`, { as: admin, body: { amount: 500, reason: 'Cash' } });
     const history = (query) => call('GET', `/api/transactions/history?${query}`, { as: alice });
     assert.deepEqual((await history('')).totals, { sent: 100, received: 530 });
     assert.equal((await history('direction=sent')).transactions.length, 1);
@@ -253,4 +253,46 @@ test('admin settings are saved and enforced', async () => {
 test('a wrong current PIN does not look like an expired session', async () => {
     const res = await call('PUT', '/api/auth/change-pin', { as: bob, body: { currentPin: '0000', newPin: '5678' } });
     assert.equal(res.status, 400);
+});
+
+test('merchant payments need the correct student PIN', async () => {
+    assert.equal((await charge('ALICE', 100, null)).status, 400);
+    assert.equal((await charge('ALICE', 100, '0000')).message, 'Incorrect student PIN');
+    assert.equal(await balance(alice), 10000);
+    assert.equal((await charge('ALICE', 100)).status, 200);
+    assert.equal(await balance(alice), 9900);
+});
+
+test('payments and login share one PIN lockout; other failures do not count', async () => {
+    const carol = await makeUser('CAROL', 'student', 100);
+    const login = (pin) => call('POST', '/api/auth/login', { body: { studentId: 'carol', pin } });
+    for (let i = 0; i < 12; i++) assert.equal((await charge('CAROL', 500)).message, 'Student has insufficient balance');
+    for (let i = 0; i < 5; i++) assert.equal((await charge('CAROL', 50, '0000')).status, 400);
+    for (let i = 0; i < 5; i++) assert.equal((await login('0000')).status, 401);
+    assert.equal((await charge('CAROL', 50)).status, 429);
+    assert.equal((await login('1234')).status, 429);
+    // Naming another account in the body must not dodge the lockout
+    const res = await call('PUT', '/api/auth/change-pin', { as: carol, body: { studentId: 'X', currentPin: '1234', newPin: '1111' } });
+    assert.equal(res.status, 429);
+    assert.equal(await balance(carol), 100);
+});
+
+test('admin deposits need a reason and keep an audit trail', async () => {
+    const add = (id, body) => call('POST', `/api/admin/users/${id}/add-funds`, { as: admin, body });
+    assert.equal((await add(alice.id, { amount: 500 })).status, 400);
+    assert.equal((await add(alice.id, { amount: 500, reason: '  ' })).status, 400);
+    assert.equal((await add(admin.id, { amount: 500, reason: 'Cash' })).status, 403);
+
+    const before = await balance(alice);
+    assert.equal((await add(alice.id, { amount: 500, reason: 'Cash deposit', receiptNumber: 'R-001' })).status, 200);
+    const { transactions } = await call('GET', '/api/admin/transactions?type=load', { as: admin });
+    assert.equal(transactions[0].description, 'Cash deposit');
+    assert.equal(transactions[0].metadata.receiptNumber, 'R-001');
+    assert.equal(transactions[0].metadata.previousBalance, before);
+    assert.equal(transactions[0].metadata.newBalance, before + 500);
+
+    const { Wallet } = require('../src/models');
+    await Wallet.update({ status: 'frozen' }, { where: { userId: alice.id } });
+    assert.equal((await add(alice.id, { amount: 500, reason: 'Cash' })).status, 403);
+    assert.equal(await balance(alice), before + 500);
 });

@@ -7,8 +7,8 @@ the [backend API](../campus-wallet-backend/README.md).
 
 | Role | ID | PIN | Description |
 |------|-----|------|-------------|
-| Student | STU001 | 1234 | John Doe (₦25,000) |
-| Student | STU002 | 1234 | Sarah Johnson (₦15,500) |
+| Student | STU001 | 1234 | Amatullah Isah (₦25,000) |
+| Student | STU002 | 1234 | Chidinma Okonkwo (₦15,500) |
 | Merchant | MER001 | 1234 | Campus Cafeteria |
 | Merchant | MER002 | 1234 | Campus Bookstore |
 | Admin | ADM001 | 1234 | System Administrator |
@@ -113,7 +113,7 @@ The application is fully responsive and works on:
 ## ⚡ Quick Test Scenarios
 
 1. **Send Money**: Login as STU001 → Send Money → Select STU002 → Enter amount → Confirm
-2. **Merchant Payment**: Login as MER001 → Scan & Pay → Simulate scan → Enter amount → Confirm
+2. **Merchant Payment**: Login as MER001 → Scan & Pay → Simulate scan → Enter amount → Student enters PIN (1234) → Confirm
 3. **User Management**: Login as ADM001 → Users → Suspend/Activate a user
 4. **View Reports**: Login as MER001 → Reports → Filter by date range
 

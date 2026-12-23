@@ -145,15 +145,19 @@ exports.updateUserStatus = async (req, res, next) => {
  */
 exports.addFundsToUser = async (req, res, next) => {
     try {
-        const { amount, reason } = req.body;
+        const { amount, reason, receiptNumber } = req.body;
 
         const user = await User.findByPk(req.params.id);
         if (!user) throw new AppError(404, 'User not found');
+        if (user.role === 'admin') throw new AppError(403, 'Cannot add funds to admin accounts');
 
         const newBalance = await sequelize.transaction(async (t) => {
             const [wallet] = await lockWallets([user.id], t);
 
-            wallet.balance = roundMoney(parseFloat(wallet.balance) + amount);
+            if (wallet.status === 'frozen') throw new AppError(403, 'Cannot add funds to a frozen wallet');
+
+            const previousBalance = parseFloat(wallet.balance);
+            wallet.balance = roundMoney(previousBalance + amount);
             if (wallet.balance > MAX_WALLET_BALANCE) {
                 throw new AppError(400, 'This would exceed the maximum wallet balance');
             }
@@ -169,8 +173,16 @@ exports.addFundsToUser = async (req, res, next) => {
                 fee: 0,
                 type: 'load',
                 status: 'completed',
-                description: reason || 'Admin credit',
+                description: reason,
                 category: 'Admin',
+                // Audit trail. The recipient can see this too.
+                metadata: {
+                    receiptNumber: receiptNumber || null,
+                    adminStudentId: req.user.studentId,
+                    adminName: req.user.name,
+                    previousBalance,
+                    newBalance: wallet.balance
+                },
                 completedAt: new Date()
             }, { transaction: t });
 

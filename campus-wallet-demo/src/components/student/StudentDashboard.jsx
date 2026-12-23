@@ -27,13 +27,13 @@ const StudentDashboard = () => {
     if (!summaryQuery.data) return <LoadState {...summaryQuery} />;
     if (!recentQuery.data) return <LoadState {...recentQuery} />;
 
-    const { balance, dailySpent, dailyLimit, monthSent, monthReceived, selfTopUpEnabled } = summaryQuery.data.summary;
+    const { balance, dailySpent, dailyLimit, monthSent, monthReceived } = summaryQuery.data.summary;
     const recentTransactions = recentQuery.data.transactions.map(toTransaction);
     const dailyProgress = dailyLimit > 0 ? (dailySpent / dailyLimit) * 100 : 100;
 
     const quickActions = [
         { label: 'Send Money', icon: Send, path: '/student/send', variant: 'default' },
-        ...(selfTopUpEnabled ? [{ label: 'Load Funds', icon: Download, path: '/student/load', variant: 'secondary' }] : []),
+        { label: 'Load Funds', icon: Download, path: '/student/load', variant: 'secondary' },
         { label: 'Show QR', icon: QrCode, path: '/student/qr', variant: 'secondary' },
         { label: 'History', icon: Clock, path: '/student/history', variant: 'secondary' },
     ];
@@ -81,7 +81,7 @@ const StudentDashboard = () => {
             </Card>
 
             {/* Quick Actions */}
-            <div className="grid grid-cols-2 sm:auto-cols-fr sm:grid-flow-col sm:grid-cols-none gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {quickActions.map((action) => (
                     <Link key={action.label} to={action.path} className="block">
                         <Button

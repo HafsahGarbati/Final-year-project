@@ -32,8 +32,8 @@ async function seedDatabase() {
         const students = await User.bulkCreate([
             {
                 studentId: 'STU001',
-                name: 'John Doe',
-                email: 'john.doe@campus.edu',
+                name: 'Amatullah Isah',
+                email: 'amatullah.isah@campus.edu',
                 phone: '08012345678',
                 pin: hashedPin,
                 role: 'student',
@@ -42,8 +42,8 @@ async function seedDatabase() {
             },
             {
                 studentId: 'STU002',
-                name: 'Sarah Johnson',
-                email: 'sarah.j@campus.edu',
+                name: 'Chidinma Okonkwo',
+                email: 'chidinma.o@campus.edu',
                 phone: '08023456789',
                 pin: hashedPin,
                 role: 'student',
@@ -52,8 +52,8 @@ async function seedDatabase() {
             },
             {
                 studentId: 'STU003',
-                name: 'Michael Chen',
-                email: 'michael.c@campus.edu',
+                name: 'Musa Abdullahi',
+                email: 'musa.a@campus.edu',
                 phone: '08034567890',
                 pin: hashedPin,
                 role: 'student',
@@ -62,8 +62,8 @@ async function seedDatabase() {
             },
             {
                 studentId: 'STU004',
-                name: 'Emily Brown',
-                email: 'emily.b@campus.edu',
+                name: 'Fatima Bello',
+                email: 'fatima.b@campus.edu',
                 phone: '08045678901',
                 pin: hashedPin,
                 role: 'student',
@@ -72,8 +72,8 @@ async function seedDatabase() {
             },
             {
                 studentId: 'STU005',
-                name: 'David Wilson',
-                email: 'david.w@campus.edu',
+                name: 'Oluwaseun Adeyemi',
+                email: 'oluwaseun.a@campus.edu',
                 phone: '08056789012',
                 pin: hashedPin,
                 role: 'student',
@@ -195,7 +195,7 @@ async function seedDatabase() {
             {
                 transactionRef: generateRef(),
                 senderId: students[0].id,
-                senderName: 'John Doe',
+                senderName: 'Amatullah Isah',
                 receiverId: merchants[0].id,
                 receiverName: 'Campus Cafeteria',
                 amount: 1500,
@@ -209,7 +209,7 @@ async function seedDatabase() {
             {
                 transactionRef: generateRef(),
                 senderId: students[1].id,
-                senderName: 'Sarah Johnson',
+                senderName: 'Chidinma Okonkwo',
                 receiverId: merchants[1].id,
                 receiverName: 'Campus Bookstore',
                 amount: 4500,
@@ -223,9 +223,9 @@ async function seedDatabase() {
             {
                 transactionRef: generateRef(),
                 senderId: students[0].id,
-                senderName: 'John Doe',
+                senderName: 'Amatullah Isah',
                 receiverId: students[1].id,
-                receiverName: 'Sarah Johnson',
+                receiverName: 'Chidinma Okonkwo',
                 amount: 2000,
                 fee: 0,
                 type: 'transfer',
@@ -237,7 +237,7 @@ async function seedDatabase() {
             {
                 transactionRef: generateRef(),
                 senderId: students[2].id,
-                senderName: 'Michael Chen',
+                senderName: 'Musa Abdullahi',
                 receiverId: merchants[0].id,
                 receiverName: 'Campus Cafeteria',
                 amount: 800,
@@ -251,7 +251,7 @@ async function seedDatabase() {
             {
                 transactionRef: generateRef(),
                 senderId: students[3].id,
-                senderName: 'Emily Brown',
+                senderName: 'Fatima Bello',
                 receiverId: merchants[2].id,
                 receiverName: 'Print & Copy Center',
                 amount: 350,
