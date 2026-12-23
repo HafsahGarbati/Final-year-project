@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useCallback } from 'react';
+import { createContext, useContext, useState, useCallback, useRef } from 'react';
 import { CheckCircle2, XCircle, AlertTriangle, Info, X } from 'lucide-react';
 
 const NotificationContext = createContext(null);
@@ -14,8 +14,14 @@ export const useNotification = () => {
 export const NotificationProvider = ({ children }) => {
     const [notifications, setNotifications] = useState([]);
 
+    const nextId = useRef(0);
+
+    const removeNotification = useCallback((id) => {
+        setNotifications((prev) => prev.filter((n) => n.id !== id));
+    }, []);
+
     const showNotification = useCallback((type, message, duration = 4000) => {
-        const id = Date.now();
+        const id = ++nextId.current;
         const notification = { id, type, message };
 
         setNotifications((prev) => [...prev, notification]);
@@ -27,11 +33,7 @@ export const NotificationProvider = ({ children }) => {
         }
 
         return id;
-    }, []);
-
-    const removeNotification = useCallback((id) => {
-        setNotifications((prev) => prev.filter((n) => n.id !== id));
-    }, []);
+    }, [removeNotification]);
 
     return (
         <NotificationContext.Provider value={{ showNotification, removeNotification, notifications }}>

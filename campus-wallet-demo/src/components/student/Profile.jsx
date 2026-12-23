@@ -13,12 +13,14 @@ import {
     EyeOff,
     Loader2
 } from 'lucide-react';
+import { useWallet } from '../../context/WalletContext';
 import Modal from '../shared/Modal';
 import { formatCurrency, formatDate, getInitials } from '../../utils/helpers';
 
 const Profile = () => {
     const { currentUser, changePin } = useAuth();
     const { showNotification } = useNotification();
+    const { getDailySpent } = useWallet();
 
     const [showPinModal, setShowPinModal] = useState(false);
     const [currentPin, setCurrentPin] = useState('');
@@ -73,7 +75,7 @@ const Profile = () => {
                     icon: CreditCard,
                     label: 'Daily Limit',
                     value: formatCurrency(currentUser?.dailyLimit || 50000),
-                    subtext: `Spent today: ${formatCurrency(currentUser?.dailySpent || 0)}`
+                    subtext: `Spent today: ${formatCurrency(getDailySpent())}`
                 },
             ]
         },

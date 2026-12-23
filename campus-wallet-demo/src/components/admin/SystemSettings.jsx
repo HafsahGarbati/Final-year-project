@@ -13,27 +13,28 @@ import {
     AlertTriangle
 } from 'lucide-react';
 import { ConfirmModal } from '../shared/Modal';
-import { exportData, importData, clearAllStorage } from '../../utils/localStorage';
+import { exportData, importData } from '../../utils/localStorage';
 import { formatCurrency } from '../../utils/helpers';
 
 const SystemSettings = () => {
     const { resetData } = useAuth();
-    const { resetTransactions } = useWallet();
+    const { resetTransactions, settings, updateSettings } = useWallet();
     const { showNotification } = useNotification();
 
     const [showResetConfirm, setShowResetConfirm] = useState(false);
 
-    // System settings (simulated)
-    const [settings, setSettings] = useState({
-        minTransaction: 10,
-        maxTransaction: 50000,
-        defaultDailyLimit: 50000,
-        merchantCommission: 1.5,
-        maintenanceMode: false,
-    });
+    // Saved when the field loses focus, so half-typed values never apply
+    const handleSettingBlur = (key, input) => {
+        const value = parseFloat(input.value);
+        if (value === settings[key]) return;
 
-    const handleSettingChange = (key, value) => {
-        setSettings(prev => ({ ...prev, [key]: value }));
+        const next = { ...settings, [key]: value };
+        if (!(value >= 0) || next.minTransaction > next.maxTransaction) {
+            input.value = settings[key];
+            showNotification('error', 'Enter a valid value, with the minimum below the maximum');
+            return;
+        }
+        updateSettings({ [key]: value });
         showNotification('success', 'Setting updated');
     };
 
@@ -53,7 +54,7 @@ const SystemSettings = () => {
                 reader.onload = (event) => {
                     const result = importData(event.target.result);
                     if (result.success) {
-                        showNotification('success', 'Data imported successfully. Refresh the page to see changes.');
+                        window.location.reload();
                     } else {
                         showNotification('error', result.error || 'Import failed');
                     }
@@ -141,8 +142,9 @@ const SystemSettings = () => {
                                     <div className="flex items-center gap-2">
                                         <input
                                             type="number"
-                                            value={setting.value}
-                                            onChange={(e) => handleSettingChange(setting.key, parseFloat(e.target.value))}
+                                            key={setting.value}
+                                            defaultValue={setting.value}
+                                            onBlur={(e) => handleSettingBlur(setting.key, e.target)}
                                             className="w-32 input-field text-right"
                                             step={setting.type === 'percentage' ? 0.1 : 100}
                                         />

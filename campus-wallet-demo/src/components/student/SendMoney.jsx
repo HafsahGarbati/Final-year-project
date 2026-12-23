@@ -17,12 +17,12 @@ import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Separator } from '@/components/ui/separator';
-import { formatCurrency, validateAmount, getInitials } from '../../utils/helpers';
+import { formatCurrency, getInitials } from '../../utils/helpers';
 
 const SendMoney = () => {
     const navigate = useNavigate();
-    const { currentUser, getAllUsers, getUserById } = useAuth();
-    const { sendMoney, loading } = useWallet();
+    const { currentUser, getAllUsers } = useAuth();
+    const { sendMoney, checkAmount, loading } = useWallet();
 
     const [step, setStep] = useState(1);
     const [recipient, setRecipient] = useState(null);
@@ -50,12 +50,7 @@ const SendMoney = () => {
     };
 
     const handleAmountContinue = () => {
-        const validation = validateAmount(
-            parseFloat(amount),
-            currentUser?.walletBalance || 0,
-            currentUser?.dailyLimit,
-            currentUser?.dailySpent || 0
-        );
+        const validation = checkAmount(parseFloat(amount), currentUser);
 
         if (!validation.valid) {
             setError(validation.error);

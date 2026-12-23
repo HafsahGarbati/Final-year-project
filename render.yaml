@@ -16,7 +16,7 @@ services:
     region: oregon
     plan: free
     rootDir: campus-wallet-backend
-    buildCommand: npm install
+    buildCommand: npm ci
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
@@ -46,6 +46,8 @@ services:
           property: connectionString
       - key: JWT_SECRET
         generateValue: true
+      - key: JWT_EXPIRE
+        value: 1d
       - key: FRONTEND_URL
         fromService:
           name: campus-wallet-frontend
@@ -57,7 +59,7 @@ services:
     name: campus-wallet-frontend
     runtime: static
     rootDir: campus-wallet-demo
-    buildCommand: npm install && npm run build
+    buildCommand: npm ci && npm run build
     staticPublishPath: dist
     routes:
       - type: rewrite

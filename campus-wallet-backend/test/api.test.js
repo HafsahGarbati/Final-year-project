@@ -1,0 +1,210 @@
+/**
+ * Integration tests against a real PostgreSQL database.
+ *
+ * DROPS EVERY TABLE in the target database, so it only ever uses TEST_DB_NAME
+ * (default: campus_wallet_test), which must exist and end in "_test".
+ */
+require('dotenv').config({ quiet: true });
+
+const DB_NAME = process.env.TEST_DB_NAME || 'campus_wallet_test';
+if (!DB_NAME.endsWith('_test')) throw new Error('TEST_DB_NAME must end in "_test"');
+process.env.DATABASE_URL = ''; // never fall through to a configured real database
+process.env.DB_NAME = DB_NAME;
+process.env.DB_HOST ||= 'localhost';
+process.env.DB_USER ||= 'postgres';
+process.env.NODE_ENV = 'test';
+process.env.JWT_SECRET = 'test-secret';
+delete process.env.JWT_EXPIRE; // docker-compose and Render don't set it
+delete process.env.ALLOW_SELF_TOPUP;
+
+const { test, before, after, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const jwt = require('jsonwebtoken');
+const app = require('../src/app');
+const sequelize = require('../src/config/database');
+const { User, Wallet, Merchant, Transaction } = require('../src/models');
+
+let server, base, alice, bob, shop, admin;
+
+const call = async (method, path, { as, body } = {}) => {
+    const res = await fetch(base + path, {
+        method,
+        signal: AbortSignal.timeout(10000),
+        headers: {
+            'content-type': 'application/json',
+            ...(as && { authorization: `Bearer ${jwt.sign({ id: as.id }, 'test-secret')}` })
+        },
+        body: body && JSON.stringify(body)
+    });
+    return { status: res.status, ...(await res.json()) };
+};
+const send = (as, receiverStudentId, amount) =>
+    call('POST', '/api/transactions/send', { as, body: { receiverStudentId, amount } });
+const charge = (studentId, amount) =>
+    call('POST', '/api/merchants/process-payment', { as: shop, body: { studentId, amount } });
+const balance = async (user) =>
+    Number((await Wallet.findOne({ where: { userId: user.id } })).balance);
+
+const makeUser = async (studentId, role, funds) => {
+    const user = await User.create({
+        studentId, role, name: studentId, email: `${studentId}@x.com`.toLowerCase(), phone: '080', pin: '1234'
+    });
+    await Wallet.create({ userId: user.id, balance: funds });
+    return user;
+};
+
+before(async () => {
+    await sequelize.sync({ force: true });
+    server = app.listen(0);
+    base = `http://127.0.0.1:${server.address().port}`;
+});
+
+beforeEach(async () => {
+    await sequelize.truncate({ cascade: true });
+    alice = await makeUser('ALICE', 'student', 10000);
+    bob = await makeUser('BOB', 'student', 10000);
+    shop = await makeUser('SHOP', 'merchant', 0);
+    admin = await makeUser('ADMIN', 'admin', 0);
+    await Merchant.create({ userId: shop.id, businessName: 'Shop', commissionRate: 1.5 });
+});
+
+after(async () => {
+    server.closeAllConnections();
+    server.close();
+    await sequelize.close();
+});
+
+test('login works without JWT_EXPIRE and returns a usable token', async () => {
+    const res = await call('POST', '/api/auth/login', { body: { studentId: 'alice', pin: '1234' } });
+    assert.equal(res.status, 200);
+    assert.ok(jwt.verify(res.token, 'test-secret').exp);
+    assert.equal(res.user.pin, undefined);
+});
+
+test('login is throttled per account after 10 wrong PINs', async () => {
+    await makeUser('VICTIM', 'student', 0);
+    const statuses = [];
+    for (let i = 0; i < 11; i++) {
+        statuses.push((await call('POST', '/api/auth/login', { body: { studentId: 'VICTIM', pin: '0000' } })).status);
+    }
+    assert.deepEqual(statuses, [...Array(10).fill(401), 429]);
+});
+
+const signup = (extra) => call('POST', '/api/auth/register', {
+    body: { studentId: 'new1', name: 'New', email: 'new@x.com', phone: '080', pin: '4321', ...extra }
+});
+
+test('nobody can register themselves as an admin', async () => {
+    assert.equal((await signup({ role: 'admin' })).status, 400);
+    assert.equal(await User.count({ where: { role: 'admin' } }), 1);
+});
+
+test('students register normally; duplicate IDs are caught in any case', async () => {
+    assert.equal((await signup()).status, 201);
+    assert.equal((await signup({ email: 'other@x.com' })).message, 'User with this ID already exists');
+    assert.equal((await signup({ studentId: 'new2', email: 'y@x.com', pin: 'abcd' })).status, 400);
+});
+
+test('self-registered merchants get no access until an admin activates them', async () => {
+    assert.equal((await signup({ role: 'merchant' })).status, 400); // no business name
+    const res = await signup({ role: 'merchant', businessName: 'Kiosk' });
+    assert.equal(res.status, 201);
+    assert.equal(res.token, undefined);
+    const login = () => call('POST', '/api/auth/login', { body: { studentId: 'NEW1', pin: '4321' } });
+    assert.equal((await login()).status, 403);
+    await call('PUT', `/api/admin/users/${res.user.id}/status`, { as: admin, body: { status: 'active' } });
+    assert.equal((await login()).status, 200);
+});
+
+test('change-pin rejects anything but 4 digits', async () => {
+    const change = (newPin) => call('PUT', '/api/auth/change-pin', { as: alice, body: { currentPin: '1234', newPin } });
+    assert.equal((await change('')).status, 400);
+    assert.equal((await change('5678')).status, 200);
+});
+
+test('a transfer moves the exact amount', async () => {
+    const res = await send(alice, 'BOB', 100.1);
+    assert.equal(res.status, 200);
+    assert.equal(await balance(alice), 9899.9);
+    assert.equal(await balance(bob), 10100.1);
+});
+
+test('rejected transfers move nothing and do not leak connections', async () => {
+    // The pool holds 10 connections, so a leak here would hang the final request
+    for (let i = 0; i < 12; i++) assert.equal((await send(alice, 'NOBODY', 100)).status, 404);
+    for (let i = 0; i < 12; i++) assert.equal((await send(alice, 'ALICE', 100)).status, 400);
+    assert.equal((await send(alice, 'BOB', 10001)).status, 400);
+    assert.equal((await send(alice, 'BOB', 10.005)).status, 400);
+    assert.equal(await balance(alice), 10000);
+});
+
+test('opposite concurrent transfers do not deadlock, and money is conserved', async () => {
+    const results = await Promise.all(Array.from({ length: 40 }, (_, i) =>
+        i % 2 ? send(alice, 'BOB', 10) : send(bob, 'ALICE', 10)));
+    assert.deepEqual([...new Set(results.map(r => r.status))], [200]);
+    const fees = Number(await Transaction.sum('fee'));
+    assert.equal(fees, 2 * 15 * 5); // 5 free sends each, then ₦5
+    assert.equal(await balance(alice) + await balance(bob), 20000 - fees);
+});
+
+test('concurrent sends cannot double-spend', async () => {
+    const results = await Promise.all(Array.from({ length: 10 }, () => send(alice, 'BOB', 6000)));
+    assert.equal(results.filter(r => r.status === 200).length, 1);
+    assert.equal(await balance(alice), 4000);
+});
+
+test('merchant payments take commission, respect the daily limit and frozen wallets', async () => {
+    assert.equal((await charge('ALICE', 1000)).transaction.netAmount, 985);
+    assert.equal(await balance(alice), 9000);
+    assert.equal(await balance(shop), 985);
+
+    await alice.update({ dailyLimit: 1500 });
+    assert.equal((await charge('ALICE', 501)).message, 'Daily limit would be exceeded');
+    assert.equal((await charge('ALICE', 500)).status, 200);
+
+    await Wallet.update({ status: 'frozen' }, { where: { userId: bob.id } });
+    assert.equal((await charge('BOB', 100)).status, 403);
+    assert.equal((await charge('BOB', -100)).status, 400);
+});
+
+test('sales revenue excludes fees that the sender paid', async () => {
+    for (let i = 0; i < 6; i++) await send(alice, 'SHOP', 100); // the 6th costs alice ₦5
+    await charge('BOB', 1000); // ₦15 commission
+    const { sales } = await call('GET', '/api/merchants/sales', { as: shop });
+    assert.equal(sales.totalFees, 15);
+    assert.equal(sales.netRevenue, await balance(shop));
+});
+
+test('admin top-ups must be a positive amount', async () => {
+    const add = (amount) => call('POST', `/api/admin/users/${bob.id}/add-funds`, { as: admin, body: { amount } });
+    for (const bad of ['abc', -5, 0, null, 'NaN']) assert.equal((await add(bad)).status, 400, String(bad));
+    assert.equal((await add(250.5)).newBalance, 10250.5);
+    assert.equal(await balance(bob), 10250.5);
+});
+
+test('admin routes reject other roles and invalid statuses', async () => {
+    assert.equal((await call('GET', '/api/admin/stats', { as: alice })).status, 403);
+    assert.equal((await call('GET', '/api/admin/stats', { as: admin })).status, 200);
+    assert.equal((await call('PUT', `/api/admin/users/${bob.id}/status`, { as: admin, body: { status: 'x' } })).status, 400);
+});
+
+test('self top-up is off unless explicitly enabled', async () => {
+    const load = () => call('POST', '/api/wallet/load', { as: alice, body: { amount: 500 } });
+    assert.equal((await load()).status, 403);
+    process.env.ALLOW_SELF_TOPUP = 'true';
+    try {
+        assert.equal((await load()).newBalance, 10500);
+    } finally {
+        delete process.env.ALLOW_SELF_TOPUP;
+    }
+});
+
+test('bad IDs and query values are 400s, not database errors', async () => {
+    for (const path of ['/api/transactions/abc', '/api/transactions/history?page=0',
+        '/api/transactions/history?limit=100000', '/api/transactions/history?type=x']) {
+        assert.equal((await call('GET', path, { as: alice })).status, 400, path);
+    }
+    assert.equal((await call('GET', '/api/transactions/history?page=1&limit=5', { as: alice })).status, 200);
+    assert.equal((await call('GET', '/api/wallet/summary', { as: alice })).summary.dailyRemaining, 50000);
+    assert.equal((await call('GET', '/api/merchants/stats', { as: shop })).status, 200);
+});

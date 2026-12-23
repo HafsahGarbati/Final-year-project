@@ -46,7 +46,7 @@ A fully functional demo of a campus digital wallet system built with React and T
 ## 🏃 Getting Started
 
 ### Prerequisites
-- Node.js 18+ installed
+- Node.js 20.19+ installed
 
 ### Installation
 

@@ -6,7 +6,7 @@ const {
     getRecentTransactions
 } = require('../controllers/transactionController');
 const { protect } = require('../middleware/auth');
-const { sendMoneyRules, validate } = require('../middleware/validation');
+const { sendMoneyRules, idParamRules, pageRules, transactionFilterRules, validate } = require('../middleware/validation');
 
 const router = express.Router();
 
@@ -14,8 +14,8 @@ const router = express.Router();
 router.use(protect);
 
 router.post('/send', sendMoneyRules, validate, sendMoney);
-router.get('/history', getTransactionHistory);
+router.get('/history', pageRules, transactionFilterRules, validate, getTransactionHistory);
 router.get('/recent', getRecentTransactions);
-router.get('/:id', getTransaction);
+router.get('/:id', idParamRules, validate, getTransaction);
 
 module.exports = router;

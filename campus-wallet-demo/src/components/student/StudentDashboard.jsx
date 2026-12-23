@@ -19,12 +19,20 @@ import { formatCurrency, getGreeting, getRelativeTime } from '../../utils/helper
 
 const StudentDashboard = () => {
     const { currentUser } = useAuth();
-    const { getRecentTransactions, getBalance } = useWallet();
+    const { transactions, getRecentTransactions, getBalance, getDailySpent } = useWallet();
 
     const recentTransactions = getRecentTransactions(5);
     const balance = getBalance();
 
-    const dailySpent = currentUser?.dailySpent || 0;
+    const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const monthTotal = (side) => transactions
+        .filter(txn => txn[side] === currentUser?.id &&
+            txn.status === 'completed' &&
+            new Date(txn.timestamp) >= monthStart)
+        .reduce((sum, txn) => sum + txn.amount, 0);
+
+    const dailySpent = getDailySpent();
     const dailyLimit = currentUser?.dailyLimit || 50000;
     const dailyProgress = (dailySpent / dailyLimit) * 100;
 
@@ -157,7 +165,7 @@ const StudentDashboard = () => {
                             </div>
                             <div className="min-w-0">
                                 <p className="text-[10px] sm:text-xs text-muted-foreground">Received This Month</p>
-                                <p className="text-base sm:text-lg font-bold truncate">{formatCurrency(18500)}</p>
+                                <p className="text-base sm:text-lg font-bold truncate">{formatCurrency(monthTotal('receiverId'))}</p>
                             </div>
                         </div>
                     </CardContent>
@@ -170,7 +178,7 @@ const StudentDashboard = () => {
                             </div>
                             <div className="min-w-0">
                                 <p className="text-[10px] sm:text-xs text-muted-foreground">Spent This Month</p>
-                                <p className="text-base sm:text-lg font-bold truncate">{formatCurrency(12300)}</p>
+                                <p className="text-base sm:text-lg font-bold truncate">{formatCurrency(monthTotal('senderId'))}</p>
                             </div>
                         </div>
                     </CardContent>

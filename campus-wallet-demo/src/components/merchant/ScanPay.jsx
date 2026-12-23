@@ -19,7 +19,7 @@ import { SuccessAnimation } from '../shared/LoadingSpinner';
 const ScanPay = () => {
     const navigate = useNavigate();
     const { getUserById, currentUser } = useAuth();
-    const { processPayment, loading } = useWallet();
+    const { processPayment, checkAmount, loading } = useWallet();
 
     const [step, setStep] = useState(1); // 1: Scan/Enter ID, 2: Enter amount, 3: Confirm, 4: Success
     const [studentId, setStudentId] = useState('');
@@ -70,18 +70,10 @@ const ScanPay = () => {
 
     // Handle amount entry
     const handleAmountContinue = () => {
-        const numAmount = parseFloat(amount);
+        const validation = checkAmount(parseFloat(amount), student);
 
-        if (isNaN(numAmount) || numAmount <= 0) {
-            setError('Please enter a valid amount');
-            return;
-        }
-        if (numAmount < 10) {
-            setError('Minimum amount is ₦10');
-            return;
-        }
-        if (numAmount > (student?.walletBalance || 0)) {
-            setError('Student has insufficient balance');
+        if (!validation.valid) {
+            setError(validation.error);
             return;
         }
 

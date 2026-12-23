@@ -82,8 +82,13 @@ export const importData = (jsonData) => {
     try {
         const data = typeof jsonData === 'string' ? JSON.parse(jsonData) : jsonData;
 
-        if (data.users) saveToStorage(STORAGE_KEYS.USERS, data.users);
-        if (data.transactions) saveToStorage(STORAGE_KEYS.TRANSACTIONS, data.transactions);
+        const isList = (list) => Array.isArray(list) && list.every(item => item?.id);
+        if (!isList(data?.users) || data.users.length === 0 || !isList(data.transactions)) {
+            return { success: false, error: 'This file is not a BUK Pay backup' };
+        }
+
+        saveToStorage(STORAGE_KEYS.USERS, data.users);
+        saveToStorage(STORAGE_KEYS.TRANSACTIONS, data.transactions);
         if (data.settings) saveToStorage(STORAGE_KEYS.SETTINGS, data.settings);
 
         return { success: true };

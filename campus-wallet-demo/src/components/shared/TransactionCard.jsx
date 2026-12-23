@@ -8,11 +8,10 @@ import {
     Clock,
     XCircle
 } from 'lucide-react';
-import { formatCurrency, formatDate, getRelativeTime, getStatusColor } from '../../utils/helpers';
+import { formatCurrency, getRelativeTime, getStatusColor } from '../../utils/helpers';
 
 const TransactionCard = ({ transaction, currentUserId, onClick }) => {
     const isCredit = transaction.receiverId === currentUserId;
-    const isDebit = transaction.senderId === currentUserId;
     const isDeposit = transaction.type === 'deposit';
 
     // Determine icon and color

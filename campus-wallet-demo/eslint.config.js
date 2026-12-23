@@ -23,7 +23,12 @@ export default defineConfig([
       },
     },
     rules: {
-      'no-unused-vars': ['error', { varsIgnorePattern: '^[A-Z_]' }],
+      'no-unused-vars': ['error', { varsIgnorePattern: '^[A-Z_]', argsIgnorePattern: '^[A-Z_]' }],
     },
+  },
+  {
+    // Contexts export their hook, and shadcn/ui files their variants, next to the component
+    files: ['src/context/**', 'src/components/ui/**'],
+    rules: { 'react-refresh/only-export-components': 'off' },
   },
 ])

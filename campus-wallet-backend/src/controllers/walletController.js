@@ -1,13 +1,18 @@
-const { Wallet, Transaction, User } = require('../models');
+const { Op } = require('sequelize');
+const { Wallet, Transaction } = require('../models');
 const sequelize = require('../config/database');
-const { generateTransactionRef } = require('../utils/helpers');
+const { MAX_WALLET_BALANCE } = require('../config/constants');
+const AppError = require('../utils/AppError');
+const { lockWallets } = require('../utils/walletLock');
+const { getSpentToday } = require('../utils/spending');
+const { generateTransactionRef, getTodayRange, roundMoney } = require('../utils/helpers');
 
 /**
  * @route   GET /api/wallet/balance
  * @desc    Get wallet balance
  * @access  Private
  */
-exports.getBalance = async (req, res) => {
+exports.getBalance = async (req, res, next) => {
     try {
         const wallet = await Wallet.findOne({ where: { userId: req.user.id } });
 
@@ -25,10 +30,7 @@ exports.getBalance = async (req, res) => {
             status: wallet.status
         });
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: error.message
-        });
+        next(error);
     }
 };
 
@@ -37,65 +39,43 @@ exports.getBalance = async (req, res) => {
  * @desc    Load funds into wallet (simulate top-up)
  * @access  Private
  */
-exports.loadFunds = async (req, res) => {
-    const t = await sequelize.transaction();
-
+exports.loadFunds = async (req, res, next) => {
     try {
+        // This credits real balances without taking any payment, so it is opt-in
+        if (process.env.ALLOW_SELF_TOPUP !== 'true') {
+            throw new AppError(403, 'Self top-up is disabled. Ask an administrator to add funds.');
+        }
+
         const { amount } = req.body;
-        const numAmount = parseFloat(amount);
-
-        if (numAmount <= 0) {
-            return res.status(400).json({
-                success: false,
-                message: 'Invalid amount'
-            });
-        }
-
-        const wallet = await Wallet.findOne({
-            where: { userId: req.user.id },
-            transaction: t,
-            lock: t.LOCK.UPDATE
-        });
-
-        if (!wallet) {
-            await t.rollback();
-            return res.status(404).json({
-                success: false,
-                message: 'Wallet not found'
-            });
-        }
-
-        if (wallet.status === 'frozen') {
-            await t.rollback();
-            return res.status(403).json({
-                success: false,
-                message: 'Wallet is frozen'
-            });
-        }
-
-        // Update balance
-        const newBalance = parseFloat(wallet.balance) + numAmount;
-        wallet.balance = newBalance;
-        await wallet.save({ transaction: t });
-
-        // Create transaction record
         const transactionRef = generateTransactionRef();
-        await Transaction.create({
-            transactionRef,
-            senderId: req.user.id,
-            senderName: 'System',
-            receiverId: req.user.id,
-            receiverName: req.user.name,
-            amount: numAmount,
-            fee: 0,
-            type: 'load',
-            status: 'completed',
-            description: 'Wallet top-up',
-            category: 'Deposit',
-            completedAt: new Date()
-        }, { transaction: t });
 
-        await t.commit();
+        const newBalance = await sequelize.transaction(async (t) => {
+            const [wallet] = await lockWallets([req.user.id], t);
+            if (wallet.status === 'frozen') throw new AppError(403, 'Wallet is frozen');
+
+            wallet.balance = roundMoney(parseFloat(wallet.balance) + amount);
+            if (wallet.balance > MAX_WALLET_BALANCE) {
+                throw new AppError(400, 'This would exceed the maximum wallet balance');
+            }
+            await wallet.save({ transaction: t });
+
+            await Transaction.create({
+                transactionRef,
+                senderId: req.user.id,
+                senderName: 'System',
+                receiverId: req.user.id,
+                receiverName: req.user.name,
+                amount,
+                fee: 0,
+                type: 'load',
+                status: 'completed',
+                description: 'Wallet top-up',
+                category: 'Deposit',
+                completedAt: new Date()
+            }, { transaction: t });
+
+            return parseFloat(wallet.balance);
+        });
 
         res.json({
             success: true,
@@ -104,11 +84,7 @@ exports.loadFunds = async (req, res) => {
             transactionRef
         });
     } catch (error) {
-        await t.rollback();
-        res.status(500).json({
-            success: false,
-            message: error.message
-        });
+        next(error);
     }
 };
 
@@ -117,24 +93,15 @@ exports.loadFunds = async (req, res) => {
  * @desc    Get wallet summary with recent activity
  * @access  Private
  */
-exports.getWalletSummary = async (req, res) => {
+exports.getWalletSummary = async (req, res, next) => {
     try {
         const wallet = await Wallet.findOne({ where: { userId: req.user.id } });
 
+        if (!wallet) throw new AppError(404, 'Wallet not found');
+
         // Get today's spending
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-
-        const { Op } = require('sequelize');
-
-        const todaySpent = await Transaction.sum('amount', {
-            where: {
-                senderId: req.user.id,
-                type: { [Op.in]: ['transfer', 'payment'] },
-                status: 'completed',
-                createdAt: { [Op.gte]: today }
-            }
-        }) || 0;
+        const { start: today } = getTodayRange();
+        const todaySpent = await getSpentToday(req.user.id);
 
         // Get this month's stats
         const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
@@ -163,16 +130,13 @@ exports.getWalletSummary = async (req, res) => {
                 balance: parseFloat(wallet.balance),
                 currency: wallet.currency,
                 dailyLimit: parseFloat(req.user.dailyLimit),
-                dailySpent: parseFloat(todaySpent),
-                dailyRemaining: parseFloat(req.user.dailyLimit) - parseFloat(todaySpent),
+                dailySpent: todaySpent,
+                dailyRemaining: parseFloat(req.user.dailyLimit) - todaySpent,
                 monthSent: parseFloat(monthSent),
                 monthReceived: parseFloat(monthReceived)
             }
         });
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: error.message
-        });
+        next(error);
     }
 };

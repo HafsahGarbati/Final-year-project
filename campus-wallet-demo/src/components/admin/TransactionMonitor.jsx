@@ -14,7 +14,7 @@ import { EmptyState } from '../shared/LoadingSpinner';
 import { formatCurrency, formatDate } from '../../utils/helpers';
 
 const TransactionMonitor = () => {
-    const { getAllTransactions } = useWallet();
+    const { getAllTransactions, refreshTransactions } = useWallet();
 
     const [searchQuery, setSearchQuery] = useState('');
     const [filterType, setFilterType] = useState('all');
@@ -87,7 +87,7 @@ const TransactionMonitor = () => {
                         <h1 className="text-2xl font-bold text-gray-800">Transaction Monitor</h1>
                         <p className="text-gray-500">{stats.count} transactions</p>
                     </div>
-                    <button className="btn-secondary flex items-center gap-2">
+                    <button onClick={refreshTransactions} className="btn-secondary flex items-center gap-2">
                         <RefreshCw className="w-4 h-4" />
                         Refresh
                     </button>

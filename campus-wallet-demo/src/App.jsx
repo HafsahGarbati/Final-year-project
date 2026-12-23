@@ -11,6 +11,7 @@ import { PageLoader } from './components/shared/LoadingSpinner';
 // Student components
 import StudentDashboard from './components/student/StudentDashboard';
 import SendMoney from './components/student/SendMoney';
+import LoadFunds from './components/student/LoadFunds';
 import TransactionHistory from './components/student/TransactionHistory';
 import QRCodeDisplay from './components/student/QRCodeDisplay';
 import Profile from './components/student/Profile';
@@ -160,8 +161,8 @@ const AppRoutes = () => {
         path="/student/load"
         element={
           <ProtectedRoute allowedRoles={['student']}>
-            <DashboardLayout>
-              <StudentDashboard />
+            <DashboardLayout maxWidth="max-w-lg">
+              <LoadFunds />
             </DashboardLayout>
           </ProtectedRoute>
         }

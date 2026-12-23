@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { useWallet } from '../../context/WalletContext';
 import { useNotification } from '../../context/NotificationContext';
 import {
     Search,
@@ -19,13 +20,15 @@ import Modal from '../shared/Modal';
 import { formatCurrency, formatDate, getInitials, getStatusColor } from '../../utils/helpers';
 
 const UserManagement = () => {
-    const { getAllUsers, toggleUserStatus, addFundsToUser, getUserById } = useAuth();
+    const { getAllUsers, toggleUserStatus, getUserById } = useAuth();
+    const { addFundsToUser } = useWallet();
     const { showNotification } = useNotification();
 
     const [searchQuery, setSearchQuery] = useState('');
     const [filterRole, setFilterRole] = useState('all');
     const [filterStatus, setFilterStatus] = useState('all');
-    const [selectedUser, setSelectedUser] = useState(null);
+    const [selectedUserId, setSelectedUserId] = useState(null);
+    const selectedUser = selectedUserId ? getUserById(selectedUserId) : null;
     const [showDetailsModal, setShowDetailsModal] = useState(false);
     const [showAddFundsModal, setShowAddFundsModal] = useState(false);
     const [fundsAmount, setFundsAmount] = useState('');
@@ -68,10 +71,6 @@ const UserManagement = () => {
         const result = toggleUserStatus(userId);
         if (result.success) {
             showNotification('success', `User ${result.status === 'active' ? 'activated' : 'suspended'}`);
-            // Refresh selected user if modal is open
-            if (selectedUser && selectedUser.id === userId) {
-                setSelectedUser(getUserById(userId));
-            }
         }
     };
 
@@ -84,7 +83,6 @@ const UserManagement = () => {
             showNotification('success', `Added ${formatCurrency(parseFloat(fundsAmount))} to ${selectedUser.name}`);
             setShowAddFundsModal(false);
             setFundsAmount('');
-            setSelectedUser(getUserById(selectedUser.id));
         } else {
             showNotification('error', result.error);
         }
@@ -239,7 +237,7 @@ const UserManagement = () => {
                                                 <div className="flex items-center justify-end gap-2">
                                                     <button
                                                         onClick={() => {
-                                                            setSelectedUser(user);
+                                                            setSelectedUserId(user.id);
                                                             setShowDetailsModal(true);
                                                         }}
                                                         className="p-2 hover:bg-gray-100 rounded-lg text-gray-500 hover:text-gray-700"
@@ -297,7 +295,7 @@ const UserManagement = () => {
                     isOpen={showDetailsModal}
                     onClose={() => {
                         setShowDetailsModal(false);
-                        setSelectedUser(null);
+                        setSelectedUserId(null);
                     }}
                     title="User Details"
                     size="large"

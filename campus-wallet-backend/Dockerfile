@@ -1,9 +1,6 @@
 # Backend Dockerfile
 
-FROM node:18-slim
-
-# Install build dependencies for bcrypt
-RUN apt-get update && apt-get install -y python3 make g++ && rm -rf /var/lib/apt/lists/*
+FROM node:22-slim
 
 # Set working directory
 WORKDIR /app
@@ -12,7 +9,7 @@ WORKDIR /app
 COPY package*.json ./
 
 # Install dependencies
-RUN npm install --omit=dev
+RUN npm ci --omit=dev
 
 # Copy source code
 COPY src ./src

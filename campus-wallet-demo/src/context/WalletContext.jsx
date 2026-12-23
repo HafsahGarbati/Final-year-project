@@ -1,11 +1,18 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { initialTransactions, generateTransactionRef, generateId } from '../data/mockData';
-import { loadTransactions, saveTransactions } from '../utils/localStorage';
+import { loadTransactions, saveTransactions, loadSettings, saveSettings } from '../utils/localStorage';
 import { useAuth } from './AuthContext';
 import { useNotification } from './NotificationContext';
-import { formatCurrency, validateAmount, delay } from '../utils/helpers';
+import { formatCurrency, validateAmount, delay, isToday } from '../utils/helpers';
 
 const WalletContext = createContext(null);
+
+const defaultSettings = {
+    minTransaction: 10,
+    maxTransaction: 50000,
+    defaultDailyLimit: 50000,
+    merchantCommission: 1.5,
+};
 
 export const useWallet = () => {
     const context = useContext(WalletContext);
@@ -16,16 +23,53 @@ export const useWallet = () => {
 };
 
 export const WalletProvider = ({ children }) => {
-    const [transactions, setTransactions] = useState([]);
+    const [transactions, setTransactions] = useState(() => loadTransactions(initialTransactions));
+    const [settings, setSettings] = useState(() => ({ ...defaultSettings, ...loadSettings({}) }));
     const [loading, setLoading] = useState(false);
-    const { currentUser, updateUser, getUserById, users, setUsers } = useAuth();
+    const { currentUser, getUserById, adjustBalances } = useAuth();
     const { showNotification } = useNotification();
 
-    // Initialize transactions on mount
     useEffect(() => {
-        const storedTransactions = loadTransactions(initialTransactions);
-        setTransactions(storedTransactions);
+        saveTransactions(transactions);
+    }, [transactions]);
+
+    useEffect(() => {
+        saveSettings(settings);
+    }, [settings]);
+
+    const updateSettings = useCallback((updates) => {
+        setSettings(prev => ({ ...prev, ...updates }));
     }, []);
+
+    const addTransaction = useCallback((details) => {
+        const transaction = {
+            id: generateId(),
+            ref: generateTransactionRef(),
+            fee: 0,
+            status: 'completed',
+            timestamp: new Date().toISOString(),
+            ...details
+        };
+        setTransactions(prev => [transaction, ...prev]);
+        return transaction;
+    }, []);
+
+    // What a user has spent today. Derived from the ledger, so it resets at midnight.
+    const getDailySpent = useCallback((userId = null) => {
+        const id = userId || currentUser?.id;
+        return transactions
+            .filter(txn => txn.senderId === id && txn.status === 'completed' && isToday(txn.timestamp))
+            .reduce((sum, txn) => sum + txn.amount, 0);
+    }, [currentUser, transactions]);
+
+    // Check that `user` can spend `amount` right now
+    const checkAmount = useCallback((amount, user) => validateAmount(
+        amount,
+        user?.walletBalance || 0,
+        user?.dailyLimit,
+        getDailySpent(user?.id),
+        settings
+    ), [getDailySpent, settings]);
 
     // Get current user balance
     const getBalance = useCallback((userId = null) => {
@@ -74,12 +118,7 @@ export const WalletProvider = ({ children }) => {
 
             // Validate amount
             const numAmount = parseFloat(amount);
-            const validation = validateAmount(
-                numAmount,
-                currentUser.walletBalance,
-                currentUser.dailyLimit,
-                currentUser.dailySpent || 0
-            );
+            const validation = checkAmount(numAmount, currentUser);
 
             if (!validation.valid) {
                 throw new Error(validation.error);
@@ -88,54 +127,29 @@ export const WalletProvider = ({ children }) => {
             // Simulate processing delay
             await delay(1500);
 
-            // Create transaction
-            const transaction = {
-                id: generateId(),
-                ref: generateTransactionRef(),
+            adjustBalances({ [currentUser.id]: -numAmount, [receiver.id]: numAmount });
+
+            const transaction = addTransaction({
                 senderId: currentUser.id,
                 senderName: currentUser.name,
                 receiverId: receiver.id,
                 receiverName: receiver.name,
                 amount: numAmount,
-                fee: 0,
                 type: receiver.role === 'merchant' ? 'payment' : 'transfer',
-                status: 'completed',
                 description: description || `Transfer to ${receiver.name}`,
-                timestamp: new Date().toISOString(),
                 category: receiver.businessType || 'Transfer'
-            };
-
-            // Update balances
-            const newSenderBalance = currentUser.walletBalance - numAmount;
-            const newReceiverBalance = (receiver.walletBalance || 0) + numAmount;
-            const newDailySpent = (currentUser.dailySpent || 0) + numAmount;
-
-            // Update users
-            updateUser(currentUser.id, {
-                walletBalance: newSenderBalance,
-                dailySpent: newDailySpent
             });
-            updateUser(receiver.id, { walletBalance: newReceiverBalance });
-
-            // Save transaction
-            const updatedTransactions = [transaction, ...transactions];
-            setTransactions(updatedTransactions);
-            saveTransactions(updatedTransactions);
 
             setLoading(false);
             showNotification('success', `Successfully sent ${formatCurrency(numAmount)} to ${receiver.name}`);
 
-            return {
-                success: true,
-                transaction,
-                newBalance: newSenderBalance
-            };
+            return { success: true, transaction };
         } catch (error) {
             setLoading(false);
             showNotification('error', error.message);
             return { success: false, error: error.message };
         }
-    }, [currentUser, getUserById, updateUser, transactions, showNotification]);
+    }, [currentUser, getUserById, checkAmount, adjustBalances, addTransaction, showNotification]);
 
     // Load funds into wallet (simulated)
     const loadFunds = useCallback(async (amount, source = 'Bank Transfer') => {
@@ -157,46 +171,53 @@ export const WalletProvider = ({ children }) => {
             // Simulate processing delay
             await delay(2000);
 
-            // Create deposit transaction
-            const transaction = {
-                id: generateId(),
-                ref: generateTransactionRef(),
+            adjustBalances({ [currentUser.id]: numAmount });
+
+            const transaction = addTransaction({
                 senderId: 'SYSTEM',
                 senderName: 'System',
                 receiverId: currentUser.id,
                 receiverName: currentUser.name,
                 amount: numAmount,
-                fee: 0,
                 type: 'deposit',
-                status: 'completed',
                 description: `Wallet top-up via ${source}`,
-                timestamp: new Date().toISOString(),
                 category: 'Deposit'
-            };
-
-            // Update balance
-            const newBalance = currentUser.walletBalance + numAmount;
-            updateUser(currentUser.id, { walletBalance: newBalance });
-
-            // Save transaction
-            const updatedTransactions = [transaction, ...transactions];
-            setTransactions(updatedTransactions);
-            saveTransactions(updatedTransactions);
+            });
 
             setLoading(false);
             showNotification('success', `Successfully loaded ${formatCurrency(numAmount)}`);
 
-            return {
-                success: true,
-                transaction,
-                newBalance
-            };
+            return { success: true, transaction };
         } catch (error) {
             setLoading(false);
             showNotification('error', error.message);
             return { success: false, error: error.message };
         }
-    }, [currentUser, updateUser, transactions, showNotification]);
+    }, [currentUser, adjustBalances, addTransaction, showNotification]);
+
+    // Add funds to a user's wallet (for admin)
+    const addFundsToUser = useCallback((userId, amount) => {
+        if (currentUser?.role !== 'admin') return { success: false, error: 'Not authorized' };
+
+        const user = getUserById(userId);
+        const numAmount = parseFloat(amount);
+        if (!user) return { success: false, error: 'User not found' };
+        if (user.walletBalance === undefined) return { success: false, error: 'User does not have a wallet' };
+        if (!(numAmount > 0)) return { success: false, error: 'Please enter a valid amount' };
+
+        adjustBalances({ [userId]: numAmount });
+        addTransaction({
+            senderId: currentUser.id,
+            senderName: 'Admin Credit',
+            receiverId: user.id,
+            receiverName: user.name,
+            amount: numAmount,
+            type: 'deposit',
+            description: 'Funds added by administrator',
+            category: 'Deposit'
+        });
+        return { success: true };
+    }, [currentUser, getUserById, adjustBalances, addTransaction]);
 
     // Process payment (for merchants)
     const processPayment = useCallback(async (payerId, amount, description = '') => {
@@ -221,12 +242,7 @@ export const WalletProvider = ({ children }) => {
 
             // Validate amount
             const numAmount = parseFloat(amount);
-            const validation = validateAmount(
-                numAmount,
-                payer.walletBalance,
-                payer.dailyLimit,
-                payer.dailySpent || 0
-            );
+            const validation = checkAmount(numAmount, payer);
 
             if (!validation.valid) {
                 throw new Error(validation.error);
@@ -235,65 +251,33 @@ export const WalletProvider = ({ children }) => {
             // Simulate processing delay
             await delay(1500);
 
-            // Create transaction
-            const transaction = {
-                id: generateId(),
-                ref: generateTransactionRef(),
+            adjustBalances({ [payer.id]: -numAmount, [currentUser.id]: numAmount });
+
+            const transaction = addTransaction({
                 senderId: payer.id,
                 senderName: payer.name,
                 receiverId: currentUser.id,
                 receiverName: currentUser.name,
                 amount: numAmount,
-                fee: 0,
                 type: 'payment',
-                status: 'completed',
                 description: description || `Payment to ${currentUser.name}`,
-                timestamp: new Date().toISOString(),
                 category: currentUser.businessType || 'Payment'
-            };
-
-            // Update balances
-            const newPayerBalance = payer.walletBalance - numAmount;
-            const newMerchantBalance = currentUser.walletBalance + numAmount;
-            const newDailySpent = (payer.dailySpent || 0) + numAmount;
-
-            // Update users directly in the users array
-            const updatedUsers = users.map(u => {
-                if (u.id === payer.id) {
-                    return { ...u, walletBalance: newPayerBalance, dailySpent: newDailySpent };
-                }
-                if (u.id === currentUser.id) {
-                    return { ...u, walletBalance: newMerchantBalance };
-                }
-                return u;
             });
-
-            setUsers(updatedUsers);
-
-            // Save transaction
-            const updatedTransactions = [transaction, ...transactions];
-            setTransactions(updatedTransactions);
-            saveTransactions(updatedTransactions);
 
             setLoading(false);
             showNotification('success', `Payment of ${formatCurrency(numAmount)} received from ${payer.name}`);
 
-            return {
-                success: true,
-                transaction,
-                payer: { ...payer, walletBalance: newPayerBalance },
-                newBalance: newMerchantBalance
-            };
+            return { success: true, transaction };
         } catch (error) {
             setLoading(false);
             showNotification('error', error.message);
             return { success: false, error: error.message };
         }
-    }, [currentUser, getUserById, users, setUsers, transactions, showNotification]);
+    }, [currentUser, getUserById, checkAmount, adjustBalances, addTransaction, showNotification]);
 
     // Get all transactions (for admin)
     const getAllTransactions = useCallback((limit = 100) => {
-        return transactions
+        return [...transactions]
             .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
             .slice(0, limit);
     }, [transactions]);
@@ -323,20 +307,16 @@ export const WalletProvider = ({ children }) => {
         };
     }, [currentUser, transactions]);
 
-    // Reset transactions to initial state
+    // Reset transactions and settings to initial state
     const resetTransactions = useCallback(() => {
         setTransactions(initialTransactions);
-        saveTransactions(initialTransactions);
+        setSettings(defaultSettings);
     }, []);
 
-    // Refresh balance from storage
-    const refreshBalance = useCallback(() => {
-        if (currentUser) {
-            const user = getUserById(currentUser.id);
-            return user?.walletBalance || 0;
-        }
-        return 0;
-    }, [currentUser, getUserById]);
+    // Pick up transactions made in another tab
+    const refreshTransactions = useCallback(() => {
+        setTransactions(loadTransactions(initialTransactions));
+    }, []);
 
     const value = {
         transactions,
@@ -350,7 +330,12 @@ export const WalletProvider = ({ children }) => {
         getAllTransactions,
         getMerchantSales,
         resetTransactions,
-        refreshBalance,
+        refreshTransactions,
+        addFundsToUser,
+        getDailySpent,
+        checkAmount,
+        settings,
+        updateSettings,
     };
 
     return (

@@ -12,11 +12,11 @@ import {
 } from 'lucide-react';
 import TransactionCard from '../shared/TransactionCard';
 import { EmptyState } from '../shared/LoadingSpinner';
-import { formatCurrency, formatDateShort } from '../../utils/helpers';
+import { formatCurrency, downloadCsv } from '../../utils/helpers';
 
 const SalesReport = () => {
     const { currentUser } = useAuth();
-    const { getMerchantSales, getTransactionHistory } = useWallet();
+    const { getMerchantSales } = useWallet();
 
     const [dateRange, setDateRange] = useState('today'); // today, week, month
     const [currentPage, setCurrentPage] = useState(1);
@@ -70,6 +70,11 @@ const SalesReport = () => {
         currentPage * itemsPerPage
     );
 
+    const handleExport = () => downloadCsv(`sales-${dateRange}.csv`, [
+        ['Reference', 'Date', 'Customer', 'Customer ID', 'Description', 'Amount'],
+        ...salesData.transactions.map(t => [t.ref, t.timestamp, t.senderName, t.senderId, t.description, t.amount])
+    ]);
+
     const dateRangeButtons = [
         { id: 'today', label: 'Today' },
         { id: 'week', label: 'This Week' },
@@ -113,7 +118,11 @@ const SalesReport = () => {
                         <h1 className="text-2xl font-bold text-gray-800">Sales Report</h1>
                         <p className="text-gray-500">{currentUser?.name}</p>
                     </div>
-                    <button className="btn-secondary flex items-center gap-2">
+                    <button
+                        onClick={handleExport}
+                        disabled={salesData.count === 0}
+                        className="btn-secondary flex items-center gap-2"
+                    >
                         <Download className="w-4 h-4" />
                         Export
                     </button>

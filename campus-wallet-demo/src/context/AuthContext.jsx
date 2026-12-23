@@ -1,6 +1,7 @@
-import { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { initialUsers, findUserById, authenticateUser as authUser } from '../data/mockData';
 import { loadUsers, saveUsers, loadCurrentUser, saveCurrentUser, clearCurrentUser } from '../utils/localStorage';
+import { roundMoney } from '../utils/helpers';
 
 const AuthContext = createContext(null);
 
@@ -13,34 +14,21 @@ export const useAuth = () => {
 };
 
 export const AuthProvider = ({ children }) => {
-    const [currentUser, setCurrentUser] = useState(null);
-    const [users, setUsers] = useState([]);
-    const [loading, setLoading] = useState(true);
+    const [users, setUsers] = useState(() => loadUsers(initialUsers));
+    // Only the ID is session state. The user itself always comes from `users`,
+    // so a balance can never differ between the two.
+    const [currentUserId, setCurrentUserId] = useState(() => loadCurrentUser()?.id ?? null);
+    const [loading, setLoading] = useState(false);
     const [error, setError] = useState(null);
 
-    // Initialize data on mount
+    const currentUser = useMemo(() => {
+        const user = currentUserId ? findUserById(users, currentUserId) : null;
+        return user?.status === 'active' ? user : null;
+    }, [users, currentUserId]);
+
     useEffect(() => {
-        const initializeData = () => {
-            // Load users from storage or use initial data
-            const storedUsers = loadUsers(initialUsers);
-            setUsers(storedUsers);
-
-            // Check for existing session
-            const storedUser = loadCurrentUser();
-            if (storedUser) {
-                // Verify user still exists and is active
-                const user = findUserById(storedUsers, storedUser.id);
-                if (user && user.status === 'active') {
-                    setCurrentUser(user);
-                } else {
-                    clearCurrentUser();
-                }
-            }
-            setLoading(false);
-        };
-
-        initializeData();
-    }, []);
+        saveUsers(users);
+    }, [users]);
 
     // Login function
     const login = useCallback(async (id, pin) => {
@@ -59,15 +47,11 @@ export const AuthProvider = ({ children }) => {
                 lastLogin: new Date().toISOString()
             };
 
-            // Update users array
-            const updatedUsers = users.map(u =>
-                u.id === updatedUser.id ? updatedUser : u
-            );
-
-            setUsers(updatedUsers);
-            setCurrentUser(updatedUser);
-            saveUsers(updatedUsers);
-            saveCurrentUser(updatedUser);
+            setUsers(prev => prev.map(u =>
+                u.id === updatedUser.id ? { ...u, lastLogin: updatedUser.lastLogin } : u
+            ));
+            setCurrentUserId(updatedUser.id);
+            saveCurrentUser({ id: updatedUser.id });
             setLoading(false);
             return { success: true, user: updatedUser };
         } else {
@@ -79,26 +63,26 @@ export const AuthProvider = ({ children }) => {
 
     // Logout function
     const logout = useCallback(() => {
-        setCurrentUser(null);
+        setCurrentUserId(null);
         clearCurrentUser();
         setError(null);
     }, []);
 
     // Update user data
     const updateUser = useCallback((userId, updates) => {
-        const updatedUsers = users.map(u =>
+        setUsers(prev => prev.map(u =>
             u.id === userId ? { ...u, ...updates } : u
-        );
-        setUsers(updatedUsers);
-        saveUsers(updatedUsers);
+        ));
+    }, []);
 
-        // Update current user if it's the logged-in user
-        if (currentUser && currentUser.id === userId) {
-            const updatedCurrentUser = { ...currentUser, ...updates };
-            setCurrentUser(updatedCurrentUser);
-            saveCurrentUser(updatedCurrentUser);
-        }
-    }, [users, currentUser]);
+    // Apply balance changes to several users in one step: { [userId]: delta }
+    const adjustBalances = useCallback((deltas) => {
+        setUsers(prev => prev.map(u =>
+            u.id in deltas
+                ? { ...u, walletBalance: roundMoney((u.walletBalance || 0) + deltas[u.id]) }
+                : u
+        ));
+    }, []);
 
     // Change PIN
     const changePin = useCallback(async (userId, currentPin, newPin) => {
@@ -133,44 +117,10 @@ export const AuthProvider = ({ children }) => {
         return { success: true, status: newStatus };
     }, [users, updateUser]);
 
-    // Add funds to user wallet (for admin)
-    const addFundsToUser = useCallback((userId, amount) => {
-        const user = findUserById(users, userId);
-        if (!user) return { success: false, error: 'User not found' };
-        if (!user.walletBalance && user.walletBalance !== 0) {
-            return { success: false, error: 'User does not have a wallet' };
-        }
-
-        const newBalance = user.walletBalance + parseFloat(amount);
-        updateUser(userId, { walletBalance: newBalance });
-        return { success: true, newBalance };
-    }, [users, updateUser]);
-
-    // Refresh current user data from storage
-    const refreshCurrentUser = useCallback(() => {
-        if (currentUser) {
-            const user = findUserById(users, currentUser.id);
-            if (user) {
-                setCurrentUser(user);
-                saveCurrentUser(user);
-            }
-        }
-    }, [currentUser, users]);
-
     // Reset data to initial state
     const resetData = useCallback(() => {
         setUsers(initialUsers);
-        saveUsers(initialUsers);
-        if (currentUser) {
-            const user = findUserById(initialUsers, currentUser.id);
-            if (user) {
-                setCurrentUser(user);
-                saveCurrentUser(user);
-            } else {
-                logout();
-            }
-        }
-    }, [currentUser, logout]);
+    }, []);
 
     const value = {
         currentUser,
@@ -185,10 +135,8 @@ export const AuthProvider = ({ children }) => {
         getUserById,
         getAllUsers,
         toggleUserStatus,
-        addFundsToUser,
-        refreshCurrentUser,
+        adjustBalances,
         resetData,
-        setUsers,
     };
 
     return (

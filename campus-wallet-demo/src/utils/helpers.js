@@ -62,21 +62,36 @@ export const validateId = (id) => {
 };
 
 /**
+ * Round to 2 decimal places (kobo)
+ */
+export const roundMoney = (amount) => Math.round((amount + Number.EPSILON) * 100) / 100;
+
+/**
  * Validate amount is positive and within limits
  */
-export const validateAmount = (amount, balance, dailyLimit, dailySpent = 0) => {
+export const validateAmount = (
+    amount,
+    balance,
+    dailyLimit,
+    dailySpent = 0,
+    { minTransaction = 10, maxTransaction = 50000 } = {}
+) => {
     const numAmount = parseFloat(amount);
 
     if (isNaN(numAmount) || numAmount <= 0) {
         return { valid: false, error: 'Please enter a valid amount' };
     }
 
-    if (numAmount < 10) {
-        return { valid: false, error: 'Minimum transaction amount is ₦10' };
+    if (roundMoney(numAmount) !== numAmount) {
+        return { valid: false, error: 'Amount can have at most 2 decimal places' };
     }
 
-    if (numAmount > 50000) {
-        return { valid: false, error: 'Maximum single transaction is ₦50,000' };
+    if (numAmount < minTransaction) {
+        return { valid: false, error: `Minimum transaction amount is ${formatCurrency(minTransaction)}` };
+    }
+
+    if (numAmount > maxTransaction) {
+        return { valid: false, error: `Maximum single transaction is ${formatCurrency(maxTransaction)}` };
     }
 
     if (numAmount > balance) {
@@ -88,15 +103,6 @@ export const validateAmount = (amount, balance, dailyLimit, dailySpent = 0) => {
     }
 
     return { valid: true };
-};
-
-/**
- * Calculate transaction fee (0% for demo)
- */
-export const calculateFee = (amount, type = 'transfer') => {
-    // For demo purposes, we're not charging fees
-    // Can be modified to add fee structure
-    return 0;
 };
 
 /**
@@ -162,6 +168,25 @@ export const getStatusColor = (status) => {
         inactive: 'bg-gray-100 text-gray-700'
     };
     return colors[status] || 'bg-gray-100 text-gray-600';
+};
+
+/**
+ * Download rows as a CSV file
+ */
+export const downloadCsv = (filename, rows) => {
+    const cell = (value) => {
+        const text = String(value ?? '');
+        // A leading = + - @ would run as a formula when opened in Excel
+        const safe = typeof value === 'string' && /^[=+\-@]/.test(text) ? `'${text}` : text;
+        return `"${safe.replace(/"/g, '""')}"`;
+    };
+    const csv = rows.map(row => row.map(cell).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
 };
 
 /**
