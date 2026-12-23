@@ -8,12 +8,12 @@ const { generateTransactionRef, roundMoney } = require('../utils/helpers');
 
 /**
  * @route   POST /api/merchants/process-payment
- * @desc    Process payment from student (merchant initiated)
+ * @desc    Process payment from student (merchant initiated, approved with the student's PIN)
  * @access  Private (Merchant only)
  */
 exports.processPayment = async (req, res, next) => {
     try {
-        const { studentId, amount, description } = req.body;
+        const { studentId, pin, amount, description } = req.body;
 
         await assertAllowedAmount(amount);
 
@@ -23,6 +23,12 @@ exports.processPayment = async (req, res, next) => {
         });
         if (!student) throw new AppError(404, 'Student not found');
         if (student.status !== 'active') throw new AppError(400, 'Student account is not active');
+
+        // The student approves the charge with their PIN. 400, not 401: the merchant's session is fine.
+        if (!await student.comparePin(pin)) {
+            res.locals.wrongPin = true;
+            throw new AppError(400, 'Incorrect student PIN');
+        }
 
         // Get merchant profile for commission
         const merchantProfile = await Merchant.findOne({ where: { userId: req.user.id } });

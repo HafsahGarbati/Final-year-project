@@ -2,6 +2,7 @@ const express = require('express');
 const { processPayment, findStudent, getSales, getStats } = require('../controllers/merchantController');
 const { protect, authorize } = require('../middleware/auth');
 const { processPaymentRules, salesRules, validate } = require('../middleware/validation');
+const { pinLimiter } = require('../middleware/rateLimit');
 
 const router = express.Router();
 
@@ -9,7 +10,7 @@ const router = express.Router();
 router.use(protect);
 router.use(authorize('merchant'));
 
-router.post('/process-payment', processPaymentRules, validate, processPayment);
+router.post('/process-payment', processPaymentRules, validate, pinLimiter, processPayment);
 router.get('/students/:studentId', findStudent);
 router.get('/sales', salesRules, validate, getSales);
 router.get('/stats', getStats);

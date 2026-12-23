@@ -86,6 +86,7 @@ exports.login = async (req, res, next) => {
         });
 
         if (!user) {
+            res.locals.wrongPin = true;
             return res.status(401).json({
                 success: false,
                 message: 'Invalid credentials'
@@ -95,6 +96,7 @@ exports.login = async (req, res, next) => {
         // Check PIN
         const isMatch = await user.comparePin(pin);
         if (!isMatch) {
+            res.locals.wrongPin = true;
             return res.status(401).json({
                 success: false,
                 message: 'Invalid credentials'
@@ -187,6 +189,7 @@ exports.changePin = async (req, res, next) => {
         // Verify current PIN
         const isMatch = await req.user.comparePin(currentPin);
         if (!isMatch) {
+            res.locals.wrongPin = true;
             // 400, not 401: the session itself is still valid
             return res.status(400).json({
                 success: false,

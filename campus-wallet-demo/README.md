@@ -113,7 +113,7 @@ The application is fully responsive and works on:
 ## ⚡ Quick Test Scenarios
 
 1. **Send Money**: Login as STU001 → Send Money → Select STU002 → Enter amount → Confirm
-2. **Merchant Payment**: Login as MER001 → Scan & Pay → Simulate scan → Enter amount → Confirm
+2. **Merchant Payment**: Login as MER001 → Scan & Pay → Simulate scan → Enter amount → Student enters PIN (1234) → Confirm
 3. **User Management**: Login as ADM001 → Users → Suspend/Activate a user
 4. **View Reports**: Login as MER001 → Reports → Filter by date range
 

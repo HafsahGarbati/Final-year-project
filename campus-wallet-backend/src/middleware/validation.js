@@ -73,6 +73,7 @@ exports.sendMoneyRules = [
 
 exports.processPaymentRules = [
     idText('studentId', 'Student ID'),
+    body('pin').isString().notEmpty().withMessage('The student must enter their PIN'),
     amountRule(0.01, MAX_WALLET_BALANCE),
     optionalText('description', 255)
 ];

@@ -40,8 +40,8 @@ const call = async (method, path, { as, body } = {}) => {
 };
 const send = (as, receiverStudentId, amount) =>
     call('POST', '/api/transactions/send', { as, body: { receiverStudentId, amount } });
-const charge = (studentId, amount) =>
-    call('POST', '/api/merchants/process-payment', { as: shop, body: { studentId, amount } });
+const charge = (studentId, amount, pin = '1234') =>
+    call('POST', '/api/merchants/process-payment', { as: shop, body: { studentId, amount, pin } });
 const balance = async (user) =>
     Number((await Wallet.findOne({ where: { userId: user.id } })).balance);
 
@@ -253,4 +253,26 @@ test('admin settings are saved and enforced', async () => {
 test('a wrong current PIN does not look like an expired session', async () => {
     const res = await call('PUT', '/api/auth/change-pin', { as: bob, body: { currentPin: '0000', newPin: '5678' } });
     assert.equal(res.status, 400);
+});
+
+test('merchant payments need the correct student PIN', async () => {
+    assert.equal((await charge('ALICE', 100, null)).status, 400);
+    assert.equal((await charge('ALICE', 100, '0000')).message, 'Incorrect student PIN');
+    assert.equal(await balance(alice), 10000);
+    assert.equal((await charge('ALICE', 100)).status, 200);
+    assert.equal(await balance(alice), 9900);
+});
+
+test('payments and login share one PIN lockout; other failures do not count', async () => {
+    const carol = await makeUser('CAROL', 'student', 100);
+    const login = (pin) => call('POST', '/api/auth/login', { body: { studentId: 'carol', pin } });
+    for (let i = 0; i < 12; i++) assert.equal((await charge('CAROL', 500)).message, 'Student has insufficient balance');
+    for (let i = 0; i < 5; i++) assert.equal((await charge('CAROL', 50, '0000')).status, 400);
+    for (let i = 0; i < 5; i++) assert.equal((await login('0000')).status, 401);
+    assert.equal((await charge('CAROL', 50)).status, 429);
+    assert.equal((await login('1234')).status, 429);
+    // Naming another account in the body must not dodge the lockout
+    const res = await call('PUT', '/api/auth/change-pin', { as: carol, body: { studentId: 'X', currentPin: '1234', newPin: '1111' } });
+    assert.equal(res.status, 429);
+    assert.equal(await balance(carol), 100);
 });

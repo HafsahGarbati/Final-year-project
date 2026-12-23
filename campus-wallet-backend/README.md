@@ -81,7 +81,7 @@ npm test
 - `GET /api/transactions/:id` - Get transaction details
 
 ### Merchants (Merchant only)
-- `POST /api/merchants/process-payment` - Process payment
+- `POST /api/merchants/process-payment` - Process payment (needs the student's `pin` as approval)
 - `GET /api/merchants/students/:studentId` - Look up a student before charging
 - `GET /api/merchants/sales` - Get sales data
 - `GET /api/merchants/stats` - Get merchant stats
