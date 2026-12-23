@@ -8,6 +8,7 @@ import {
     Store,
     Activity,
     DollarSign,
+    Percent,
     ArrowRight,
     Shield,
     CheckCircle,
@@ -27,7 +28,7 @@ const AdminDashboard = () => {
     if (!statsQuery.data) return <LoadState {...statsQuery} />;
     if (!recentQuery.data) return <LoadState {...recentQuery} />;
 
-    const { users, transactions, systemBalance } = statsQuery.data.stats;
+    const { users, transactions, systemBalance, feesCollected } = statsQuery.data.stats;
     const recentTransactions = recentQuery.data.transactions.map(toTransaction);
 
     const statCards = [
@@ -35,6 +36,7 @@ const AdminDashboard = () => {
         { label: 'Today', value: transactions.today, subvalue: formatCurrency(transactions.todayVolume), icon: Activity, color: 'bg-green-100 text-green-600' },
         { label: 'Active', value: users.active, subvalue: `${users.suspended} suspended`, icon: CheckCircle, color: 'bg-purple-100 text-purple-600' },
         { label: 'Balance', value: formatCurrency(systemBalance), subvalue: 'Total in system', icon: DollarSign, color: 'bg-amber-100 text-amber-600' },
+        { label: 'Fees', value: formatCurrency(feesCollected), subvalue: 'Included in balance', icon: Percent, color: 'bg-pink-100 text-pink-600' },
     ];
 
     const quickActions = [
@@ -67,9 +69,9 @@ const AdminDashboard = () => {
             </Card>
 
             {/* Stats */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
                 {statCards.map((stat, idx) => (
-                    <Card key={idx}>
+                    <Card key={idx} className="last:col-span-2 lg:last:col-span-1">
                         <CardContent className="pt-4 pb-4 sm:pt-6 sm:pb-6">
                             <div className={`h-8 w-8 sm:h-10 sm:w-10 rounded-lg ${stat.color} flex items-center justify-center mb-2 sm:mb-3`}>
                                 <stat.icon className="h-4 w-4 sm:h-5 sm:w-5" />

@@ -2,6 +2,7 @@ require('dotenv').config();
 
 const app = require('./app');
 const sequelize = require('./config/database');
+const { PlatformAccount } = require('./models');
 
 const PORT = process.env.PORT || 5000;
 
@@ -17,6 +18,7 @@ const startServer = async () => {
 
         // Sync models (use { alter: true } for development, { force: false } for production)
         await sequelize.sync({ alter: process.env.NODE_ENV === 'development' });
+        await PlatformAccount.open();
         console.log('✅ Database models synchronized');
 
         // Start server

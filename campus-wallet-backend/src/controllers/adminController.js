@@ -1,4 +1,4 @@
-const { User, Wallet, Transaction, Merchant, Setting } = require('../models');
+const { User, Wallet, Transaction, Merchant, Setting, PlatformAccount } = require('../models');
 const { Op } = require('sequelize');
 const sequelize = require('../config/database');
 const AppError = require('../utils/AppError');
@@ -271,8 +271,9 @@ exports.getSystemStats = async (req, res, next) => {
             where: { createdAt: { [Op.gte]: today }, status: 'completed' }
         }) || 0;
 
-        // System balance
-        const totalSystemBalance = await Wallet.sum('balance') || 0;
+        // All the money in the system: user wallets plus the fees collected
+        const feesCollected = await PlatformAccount.currentBalance();
+        const systemBalance = roundMoney(Number(await Wallet.sum('balance') || 0) + feesCollected);
 
         res.json({
             success: true,
@@ -289,7 +290,8 @@ exports.getSystemStats = async (req, res, next) => {
                     today: todayTransactions,
                     todayVolume: parseFloat(todayVolume)
                 },
-                systemBalance: parseFloat(totalSystemBalance)
+                feesCollected,
+                systemBalance
             }
         });
     } catch (error) {
