@@ -115,6 +115,7 @@ exports.login = async (req, res) => {
 
         // Get wallet
         const wallet = await Wallet.findOne({ where: { userId: user.id } });
+        console.log(`=== LOGIN DEBUG === User: ${user.studentId}, Wallet Balance from DB: ${wallet?.balance}`);
 
         // Get merchant profile if applicable
         let merchantProfile = null;

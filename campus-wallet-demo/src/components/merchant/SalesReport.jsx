@@ -53,8 +53,7 @@ const SalesReport = () => {
         const loadSalesData = async () => {
             setLoading(true);
             try {
-                const { start, end } = getDateRange(dateRange);
-                const data = await getMerchantSales(start, end);
+                const data = await getMerchantSales(dateRange);
                 setSalesData(data || { total: 0, count: 0, transactions: [] });
             } catch (error) {
                 console.error('Failed to load sales data:', error);
@@ -65,7 +64,7 @@ const SalesReport = () => {
         };
 
         loadSalesData();
-    }, [dateRange, getMerchantSales, getDateRange]);
+    }, [dateRange, getMerchantSales]);
 
     // Get unique customers
     const uniqueCustomers = useMemo(() => {

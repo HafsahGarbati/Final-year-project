@@ -126,11 +126,22 @@ exports.sendMoney = async (req, res) => {
         }
 
         // Process transaction
-        senderWallet.balance = parseFloat(senderWallet.balance) - totalDeduction;
-        receiverWallet.balance = parseFloat(receiverWallet.balance) + numAmount;
+        const senderOldBalance = parseFloat(senderWallet.balance);
+        const receiverOldBalance = parseFloat(receiverWallet.balance);
+
+        senderWallet.balance = senderOldBalance - totalDeduction;
+        receiverWallet.balance = receiverOldBalance + numAmount;
+
+        console.log('=== TRANSACTION DEBUG ===');
+        console.log(`Sender (${req.user.studentId}): ${senderOldBalance} -> ${senderWallet.balance}`);
+        console.log(`Receiver (${receiver.studentId}): ${receiverOldBalance} -> ${receiverWallet.balance}`);
+        console.log(`Amount: ${numAmount}, Fee: ${fee}`);
 
         await senderWallet.save({ transaction: t });
+        console.log('Sender wallet saved successfully');
+
         await receiverWallet.save({ transaction: t });
+        console.log('Receiver wallet saved successfully');
 
         // Create transaction record
         const transactionRef = generateTransactionRef();
@@ -150,6 +161,8 @@ exports.sendMoney = async (req, res) => {
         }, { transaction: t });
 
         await t.commit();
+        console.log('Transaction committed successfully. Receiver new balance should be:', receiverWallet.balance);
+        console.log('Transaction stored with receiverId:', receiver.id, 'Receiver studentId:', receiver.studentId);
 
         res.json({
             success: true,
@@ -185,6 +198,9 @@ exports.getTransactionHistory = async (req, res) => {
         const { page = 1, limit = 10, type, status } = req.query;
         const offset = (parseInt(page) - 1) * parseInt(limit);
 
+        console.log('=== TRANSACTION HISTORY DEBUG ===');
+        console.log('User requesting history:', req.user.studentId, 'User ID:', req.user.id);
+
         const where = {
             [Op.or]: [
                 { senderId: req.user.id },
@@ -202,6 +218,12 @@ exports.getTransactionHistory = async (req, res) => {
             order: [['createdAt', 'DESC']]
         });
 
+        console.log('Found transactions count:', count);
+        if (transactions.length > 0) {
+            console.log('First transaction senderId:', transactions[0].senderId);
+            console.log('First transaction receiverId:', transactions[0].receiverId);
+        }
+
         res.json({
             success: true,
             transactions,
@@ -213,6 +235,7 @@ exports.getTransactionHistory = async (req, res) => {
             }
         });
     } catch (error) {
+        console.error('TRANSACTION HISTORY ERROR:', error);
         res.status(500).json({
             success: false,
             message: error.message
@@ -263,6 +286,9 @@ exports.getTransaction = async (req, res) => {
  */
 exports.getRecentTransactions = async (req, res) => {
     try {
+        console.log('=== RECENT TRANSACTIONS DEBUG ===');
+        console.log('User:', req.user.studentId, 'ID:', req.user.id);
+
         const transactions = await Transaction.findAll({
             where: {
                 [Op.or]: [
@@ -272,6 +298,11 @@ exports.getRecentTransactions = async (req, res) => {
             },
             limit: 5,
             order: [['createdAt', 'DESC']]
+        });
+
+        console.log('Recent transactions found:', transactions.length);
+        transactions.forEach((t, i) => {
+            console.log(`  TX ${i}: senderId=${t.senderId}, receiverId=${t.receiverId}`);
         });
 
         res.json({

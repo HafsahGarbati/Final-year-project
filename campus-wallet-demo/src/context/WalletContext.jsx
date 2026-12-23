@@ -241,14 +241,15 @@ export const WalletProvider = ({ children }) => {
     }, [currentUser, refreshCurrentUser, showNotification]);
 
     // Get merchant sales summary
-    const getMerchantSales = useCallback(async (startDate = null, endDate = null) => {
+    const getMerchantSales = useCallback(async (period = 'today') => {
         try {
-            const response = await merchantAPI.getSales(startDate, endDate);
+            const response = await merchantAPI.getSales(period);
             if (response.success) {
+                const sales = response.sales || {};
                 return {
-                    total: parseFloat(response.totalSales || 0),
-                    count: response.transactionCount || 0,
-                    transactions: response.transactions || []
+                    total: parseFloat(sales.totalSales || 0),
+                    count: sales.transactionCount || 0,
+                    transactions: sales.transactions || []
                 };
             }
         } catch (err) {

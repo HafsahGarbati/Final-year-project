@@ -202,12 +202,10 @@ export const merchantAPI = {
     /**
      * Get merchant sales data
      */
-    getSales: async (startDate = null, endDate = null) => {
+    getSales: async (period = 'today') => {
         const params = new URLSearchParams();
-        if (startDate) params.append('startDate', startDate);
-        if (endDate) params.append('endDate', endDate);
-        const query = params.toString();
-        return api.get(`/merchants/sales${query ? `?${query}` : ''}`);
+        if (period) params.append('period', period);
+        return api.get(`/merchants/sales?${params.toString()}`);
     },
 
     /**
