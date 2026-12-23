@@ -2,6 +2,22 @@
  * Global error handler middleware
  */
 const errorHandler = (err, req, res, next) => {
+    // Expected failures carry a message meant for the client
+    if (err.name === 'AppError') {
+        return res.status(err.statusCode).json({
+            success: false,
+            message: err.message
+        });
+    }
+
+    // Malformed or oversized request bodies
+    if (err.type === 'entity.parse.failed' || err.type === 'entity.too.large') {
+        return res.status(err.statusCode).json({
+            success: false,
+            message: 'Invalid request body'
+        });
+    }
+
     console.error('Error:', err.stack);
 
     // Sequelize validation error
@@ -37,10 +53,10 @@ const errorHandler = (err, req, res, next) => {
         });
     }
 
-    // Default server error
-    res.status(err.statusCode || 500).json({
+    // Anything else is unexpected: log it, but don't leak SQL or internals
+    res.status(500).json({
         success: false,
-        message: err.message || 'Internal server error'
+        message: 'Internal server error'
     });
 };
 

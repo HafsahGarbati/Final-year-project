@@ -1,106 +1,75 @@
-const { Transaction, User, Wallet, Merchant } = require('../models');
+const { Transaction, User, Merchant } = require('../models');
 const sequelize = require('../config/database');
 const { Op } = require('sequelize');
-const { generateTransactionRef, getTodayRange, calculateFee } = require('../utils/helpers');
+const AppError = require('../utils/AppError');
+const { lockWallets } = require('../utils/walletLock');
+const { assertAllowedAmount, assertWithinDailyLimit } = require('../utils/spending');
+const { generateTransactionRef, roundMoney } = require('../utils/helpers');
 
 /**
  * @route   POST /api/merchants/process-payment
  * @desc    Process payment from student (merchant initiated)
  * @access  Private (Merchant only)
  */
-exports.processPayment = async (req, res) => {
-    const t = await sequelize.transaction();
-
+exports.processPayment = async (req, res, next) => {
     try {
         const { studentId, amount, description } = req.body;
-        const numAmount = parseFloat(amount);
 
-        // Validate amount
-        if (numAmount < 10 || numAmount > 50000) {
-            return res.status(400).json({
-                success: false,
-                message: 'Amount must be between ₦10 and ₦50,000'
-            });
-        }
+        await assertAllowedAmount(amount);
 
         // Find student
         const student = await User.findOne({
             where: { studentId: studentId.toUpperCase(), role: 'student' }
         });
-
-        if (!student) {
-            return res.status(404).json({
-                success: false,
-                message: 'Student not found'
-            });
-        }
-
-        if (student.status !== 'active') {
-            return res.status(400).json({
-                success: false,
-                message: 'Student account is not active'
-            });
-        }
-
-        // Get wallets
-        const studentWallet = await Wallet.findOne({
-            where: { userId: student.id },
-            transaction: t,
-            lock: t.LOCK.UPDATE
-        });
-
-        const merchantWallet = await Wallet.findOne({
-            where: { userId: req.user.id },
-            transaction: t,
-            lock: t.LOCK.UPDATE
-        });
-
-        // Check student balance
-        if (parseFloat(studentWallet.balance) < numAmount) {
-            await t.rollback();
-            return res.status(400).json({
-                success: false,
-                message: 'Student has insufficient balance'
-            });
-        }
+        if (!student) throw new AppError(404, 'Student not found');
+        if (student.status !== 'active') throw new AppError(400, 'Student account is not active');
 
         // Get merchant profile for commission
         const merchantProfile = await Merchant.findOne({ where: { userId: req.user.id } });
-        const commission = (parseFloat(merchantProfile?.commissionRate || 1.5) / 100) * numAmount;
-        const netAmount = numAmount - commission;
+        const commissionRate = parseFloat(merchantProfile?.commissionRate ?? 1.5);
+        const commission = roundMoney((commissionRate / 100) * amount);
+        const netAmount = roundMoney(amount - commission);
 
-        // Process payment
-        studentWallet.balance = parseFloat(studentWallet.balance) - numAmount;
-        merchantWallet.balance = parseFloat(merchantWallet.balance) + netAmount;
+        const transaction = await sequelize.transaction(async (t) => {
+            const [studentWallet, merchantWallet] = await lockWallets([student.id, req.user.id], t);
 
-        await studentWallet.save({ transaction: t });
-        await merchantWallet.save({ transaction: t });
+            if (studentWallet.status === 'frozen') throw new AppError(403, 'Student wallet is frozen');
+            if (merchantWallet.status === 'frozen') throw new AppError(403, 'Your wallet is frozen');
 
-        // Create transaction
-        const transactionRef = generateTransactionRef();
-        const transaction = await Transaction.create({
-            transactionRef,
-            senderId: student.id,
-            senderName: student.name,
-            receiverId: req.user.id,
-            receiverName: req.user.name,
-            amount: numAmount,
-            fee: commission,
-            type: 'payment',
-            status: 'completed',
-            description: description || 'Merchant payment',
-            category: merchantProfile?.businessType || 'Payment',
-            completedAt: new Date()
-        }, { transaction: t });
+            if (parseFloat(studentWallet.balance) < amount) {
+                throw new AppError(400, 'Student has insufficient balance');
+            }
+            await assertWithinDailyLimit(student, amount, t);
 
-        await t.commit();
+            // Process payment
+            studentWallet.balance = roundMoney(parseFloat(studentWallet.balance) - amount);
+            merchantWallet.balance = roundMoney(parseFloat(merchantWallet.balance) + netAmount);
+            await studentWallet.save({ transaction: t });
+            await merchantWallet.save({ transaction: t });
+
+            return Transaction.create({
+                transactionRef: generateTransactionRef(),
+                senderId: student.id,
+                senderName: student.name,
+                receiverId: req.user.id,
+                receiverName: req.user.name,
+                amount,
+                fee: commission,
+                type: 'payment',
+                status: 'completed',
+                description: description || 'Merchant payment',
+                category: merchantProfile?.businessType || 'Payment',
+                metadata: { feePaidBy: 'merchant' },
+                completedAt: new Date()
+            }, { transaction: t });
+        });
 
         res.json({
             success: true,
             message: 'Payment processed successfully',
             transaction: {
-                ref: transactionRef,
-                amount: numAmount,
+                ref: transaction.transactionRef,
+                amount,
                 fee: commission,
                 netAmount,
                 studentName: student.name,
@@ -108,11 +77,27 @@ exports.processPayment = async (req, res) => {
             }
         });
     } catch (error) {
-        await t.rollback();
-        res.status(500).json({
-            success: false,
-            message: error.message
+        next(error);
+    }
+};
+
+/**
+ * @route   GET /api/merchants/students/:studentId
+ * @desc    Look up a student before charging them (never reveals their balance)
+ * @access  Private (Merchant only)
+ */
+exports.findStudent = async (req, res, next) => {
+    try {
+        const student = await User.findOne({
+            attributes: ['studentId', 'name', 'status'],
+            where: { studentId: req.params.studentId.toUpperCase(), role: 'student' }
         });
+        if (!student) throw new AppError(404, 'Student not found');
+        if (student.status !== 'active') throw new AppError(400, 'Student account is not active');
+
+        res.json({ success: true, student: { studentId: student.studentId, name: student.name } });
+    } catch (error) {
+        next(error);
     }
 };
 
@@ -121,7 +106,7 @@ exports.processPayment = async (req, res) => {
  * @desc    Get merchant sales data
  * @access  Private (Merchant only)
  */
-exports.getSales = async (req, res) => {
+exports.getSales = async (req, res, next) => {
     try {
         const { period = 'today' } = req.query;
 
@@ -139,7 +124,8 @@ exports.getSales = async (req, res) => {
                 break;
             case 'month':
                 startDate = new Date();
-                startDate.setMonth(startDate.getMonth() - 1);
+                startDate.setDate(1);
+                startDate.setHours(0, 0, 0, 0);
                 break;
             default:
                 startDate = new Date();
@@ -153,12 +139,16 @@ exports.getSales = async (req, res) => {
                 status: 'completed',
                 createdAt: { [Op.between]: [startDate, endDate] }
             },
+            include: [{ model: User, as: 'sender', attributes: ['studentId'] }],
             order: [['createdAt', 'DESC']]
         });
 
         const totalSales = sales.reduce((sum, tx) => sum + parseFloat(tx.amount), 0);
-        const totalFees = sales.reduce((sum, tx) => sum + parseFloat(tx.fee), 0);
-        const netRevenue = totalSales - totalFees;
+        // Transfer fees are paid by the sender on top of the amount, so they don't reduce revenue
+        const totalFees = roundMoney(sales
+            .filter(tx => tx.metadata?.feePaidBy !== 'sender')
+            .reduce((sum, tx) => sum + parseFloat(tx.fee), 0));
+        const netRevenue = roundMoney(totalSales - totalFees);
 
         res.json({
             success: true,
@@ -172,10 +162,7 @@ exports.getSales = async (req, res) => {
             }
         });
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: error.message
-        });
+        next(error);
     }
 };
 
@@ -184,7 +171,7 @@ exports.getSales = async (req, res) => {
  * @desc    Get merchant dashboard stats
  * @access  Private (Merchant only)
  */
-exports.getStats = async (req, res) => {
+exports.getStats = async (req, res, next) => {
     try {
         const today = new Date();
         today.setHours(0, 0, 0, 0);
@@ -194,6 +181,7 @@ exports.getStats = async (req, res) => {
 
         const monthStart = new Date();
         monthStart.setDate(1);
+        monthStart.setHours(0, 0, 0, 0);
 
         // Today's sales
         const todaySales = await Transaction.findAll({
@@ -243,9 +231,6 @@ exports.getStats = async (req, res) => {
             }
         });
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: error.message
-        });
+        next(error);
     }
 };

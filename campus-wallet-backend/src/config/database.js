@@ -3,13 +3,18 @@ require('dotenv').config();
 
 let sequelize;
 
+// Hosted databases need SSL; a local or Docker Postgres has none (set DB_SSL=false)
+const useSsl = process.env.DB_SSL
+    ? process.env.DB_SSL === 'true'
+    : process.env.NODE_ENV === 'production';
+
 // Use DATABASE_URL if available (Render provides this), otherwise use individual env vars
 if (process.env.DATABASE_URL) {
     sequelize = new Sequelize(process.env.DATABASE_URL, {
         dialect: 'postgres',
         logging: process.env.NODE_ENV === 'development' ? console.log : false,
         dialectOptions: {
-            ssl: process.env.NODE_ENV === 'production' ? {
+            ssl: useSsl ? {
                 require: true,
                 rejectUnauthorized: false
             } : false

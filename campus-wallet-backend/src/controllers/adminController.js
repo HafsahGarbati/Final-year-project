@@ -1,13 +1,18 @@
-const { User, Wallet, Transaction, Merchant } = require('../models');
+const { User, Wallet, Transaction, Merchant, Setting } = require('../models');
 const { Op } = require('sequelize');
 const sequelize = require('../config/database');
+const AppError = require('../utils/AppError');
+const { lockWallets } = require('../utils/walletLock');
+const { containsPattern, generateTransactionRef, roundMoney } = require('../utils/helpers');
+const { matchesSearch } = require('./transactionController');
+const { MAX_WALLET_BALANCE } = require('../config/constants');
 
 /**
  * @route   GET /api/admin/users
  * @desc    Get all users
  * @access  Private (Admin only)
  */
-exports.getAllUsers = async (req, res) => {
+exports.getAllUsers = async (req, res, next) => {
     try {
         const { role, status, search, page = 1, limit = 20 } = req.query;
         const offset = (parseInt(page) - 1) * parseInt(limit);
@@ -16,10 +21,11 @@ exports.getAllUsers = async (req, res) => {
         if (role) where.role = role;
         if (status) where.status = status;
         if (search) {
+            const pattern = { [Op.iLike]: containsPattern(search) };
             where[Op.or] = [
-                { name: { [Op.iLike]: `%${search}%` } },
-                { studentId: { [Op.iLike]: `%${search}%` } },
-                { email: { [Op.iLike]: `%${search}%` } }
+                { name: pattern },
+                { studentId: pattern },
+                { email: pattern }
             ];
         }
 
@@ -42,10 +48,7 @@ exports.getAllUsers = async (req, res) => {
             }
         });
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: error.message
-        });
+        next(error);
     }
 };
 
@@ -54,7 +57,7 @@ exports.getAllUsers = async (req, res) => {
  * @desc    Get single user details
  * @access  Private (Admin only)
  */
-exports.getUser = async (req, res) => {
+exports.getUser = async (req, res, next) => {
     try {
         const user = await User.findByPk(req.params.id, {
             attributes: { exclude: ['pin'] },
@@ -89,10 +92,7 @@ exports.getUser = async (req, res) => {
             recentTransactions: transactions
         });
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: error.message
-        });
+        next(error);
     }
 };
 
@@ -101,7 +101,7 @@ exports.getUser = async (req, res) => {
  * @desc    Update user status (suspend/activate)
  * @access  Private (Admin only)
  */
-exports.updateUserStatus = async (req, res) => {
+exports.updateUserStatus = async (req, res, next) => {
     try {
         const { status } = req.body;
         const user = await User.findByPk(req.params.id);
@@ -125,7 +125,7 @@ exports.updateUserStatus = async (req, res) => {
 
         res.json({
             success: true,
-            message: `User ${status === 'active' ? 'activated' : 'suspended'} successfully`,
+            message: `User ${status === 'active' ? 'activated' : status} successfully`,
             user: {
                 id: user.id,
                 studentId: user.studentId,
@@ -134,10 +134,7 @@ exports.updateUserStatus = async (req, res) => {
             }
         });
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: error.message
-        });
+        next(error);
     }
 };
 
@@ -146,61 +143,47 @@ exports.updateUserStatus = async (req, res) => {
  * @desc    Add funds to user wallet (admin credit)
  * @access  Private (Admin only)
  */
-exports.addFundsToUser = async (req, res) => {
-    const t = await sequelize.transaction();
-
+exports.addFundsToUser = async (req, res, next) => {
     try {
         const { amount, reason } = req.body;
-        const numAmount = parseFloat(amount);
 
         const user = await User.findByPk(req.params.id);
-        if (!user) {
-            await t.rollback();
-            return res.status(404).json({
-                success: false,
-                message: 'User not found'
-            });
-        }
+        if (!user) throw new AppError(404, 'User not found');
 
-        const wallet = await Wallet.findOne({
-            where: { userId: user.id },
-            transaction: t,
-            lock: t.LOCK.UPDATE
+        const newBalance = await sequelize.transaction(async (t) => {
+            const [wallet] = await lockWallets([user.id], t);
+
+            wallet.balance = roundMoney(parseFloat(wallet.balance) + amount);
+            if (wallet.balance > MAX_WALLET_BALANCE) {
+                throw new AppError(400, 'This would exceed the maximum wallet balance');
+            }
+            await wallet.save({ transaction: t });
+
+            await Transaction.create({
+                transactionRef: generateTransactionRef(),
+                senderId: req.user.id,
+                senderName: 'Admin Credit',
+                receiverId: user.id,
+                receiverName: user.name,
+                amount,
+                fee: 0,
+                type: 'load',
+                status: 'completed',
+                description: reason || 'Admin credit',
+                category: 'Admin',
+                completedAt: new Date()
+            }, { transaction: t });
+
+            return parseFloat(wallet.balance);
         });
-
-        wallet.balance = parseFloat(wallet.balance) + numAmount;
-        await wallet.save({ transaction: t });
-
-        // Create transaction record
-        const { generateTransactionRef } = require('../utils/helpers');
-        await Transaction.create({
-            transactionRef: generateTransactionRef(),
-            senderId: req.user.id,
-            senderName: 'Admin Credit',
-            receiverId: user.id,
-            receiverName: user.name,
-            amount: numAmount,
-            fee: 0,
-            type: 'load',
-            status: 'completed',
-            description: reason || 'Admin credit',
-            category: 'Admin',
-            completedAt: new Date()
-        }, { transaction: t });
-
-        await t.commit();
 
         res.json({
             success: true,
             message: 'Funds added successfully',
-            newBalance: parseFloat(wallet.balance)
+            newBalance
         });
     } catch (error) {
-        await t.rollback();
-        res.status(500).json({
-            success: false,
-            message: error.message
-        });
+        next(error);
     }
 };
 
@@ -209,14 +192,19 @@ exports.addFundsToUser = async (req, res) => {
  * @desc    Get all transactions
  * @access  Private (Admin only)
  */
-exports.getAllTransactions = async (req, res) => {
+exports.getAllTransactions = async (req, res, next) => {
     try {
-        const { type, status, page = 1, limit = 20 } = req.query;
+        const { type, status, search, page = 1, limit = 20 } = req.query;
         const offset = (parseInt(page) - 1) * parseInt(limit);
 
         const where = {};
         if (type) where.type = type;
         if (status) where.status = status;
+
+        if (search) Object.assign(where, matchesSearch(search));
+
+        const countWithStatus = (value) =>
+            Transaction.count({ where: { [Op.and]: [where, { status: value }] } });
 
         const { rows: transactions, count } = await Transaction.findAndCountAll({
             where,
@@ -228,6 +216,12 @@ exports.getAllTransactions = async (req, res) => {
         res.json({
             success: true,
             transactions,
+            summary: {
+                volume: Number(await Transaction.sum('amount', { where: { [Op.and]: [where, { status: 'completed' }] } })) || 0,
+                completed: await countWithStatus('completed'),
+                pending: await countWithStatus('pending'),
+                failed: await countWithStatus('failed')
+            },
             pagination: {
                 currentPage: parseInt(page),
                 totalPages: Math.ceil(count / parseInt(limit)),
@@ -235,10 +229,7 @@ exports.getAllTransactions = async (req, res) => {
             }
         });
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: error.message
-        });
+        next(error);
     }
 };
 
@@ -247,7 +238,7 @@ exports.getAllTransactions = async (req, res) => {
  * @desc    Get system statistics
  * @access  Private (Admin only)
  */
-exports.getSystemStats = async (req, res) => {
+exports.getSystemStats = async (req, res, next) => {
     try {
         const today = new Date();
         today.setHours(0, 0, 0, 0);
@@ -290,9 +281,39 @@ exports.getSystemStats = async (req, res) => {
             }
         });
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: error.message
-        });
+        next(error);
+    }
+};
+
+/**
+ * @route   GET /api/admin/settings
+ * @desc    Get system settings
+ * @access  Private (Admin only)
+ */
+exports.getSettings = async (req, res, next) => {
+    try {
+        res.json({ success: true, settings: (await Setting.current()).toPublic() });
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * @route   PUT /api/admin/settings
+ * @desc    Change one or more system settings
+ * @access  Private (Admin only)
+ */
+exports.updateSettings = async (req, res, next) => {
+    try {
+        const settings = await Setting.current();
+        settings.set(req.body, { fields: Object.keys(settings.toPublic()) });
+        if (settings.minTransaction > settings.maxTransaction) {
+            throw new AppError(400, 'The minimum transaction cannot be above the maximum');
+        }
+        await settings.save();
+
+        res.json({ success: true, settings: settings.toPublic() });
+    } catch (error) {
+        next(error);
     }
 };

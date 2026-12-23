@@ -1,74 +1,61 @@
 import { useState } from 'react';
-import { useAuth } from '../../context/AuthContext';
-import { useWallet } from '../../context/WalletContext';
+import { useApi } from '@/hooks/useApi';
+import { api, toTransaction, withQuery } from '@/lib/api';
+import LoadState from '../shared/LoadState';
 import { useNotification } from '../../context/NotificationContext';
 import {
-    Settings,
     DollarSign,
     Shield,
     Database,
     Download,
-    Upload,
-    RefreshCw,
-    AlertTriangle
+    Loader2
 } from 'lucide-react';
-import { ConfirmModal } from '../shared/Modal';
-import { exportData, importData, clearAllStorage } from '../../utils/localStorage';
-import { formatCurrency } from '../../utils/helpers';
+import { downloadCsv, formatCurrency } from '../../utils/helpers';
 
 const SystemSettings = () => {
-    const { resetData } = useAuth();
-    const { resetTransactions } = useWallet();
     const { showNotification } = useNotification();
 
-    const [showResetConfirm, setShowResetConfirm] = useState(false);
+    const query = useApi('/admin/settings');
+    const [exporting, setExporting] = useState(false);
 
-    // System settings (simulated)
-    const [settings, setSettings] = useState({
-        minTransaction: 10,
-        maxTransaction: 50000,
-        defaultDailyLimit: 50000,
-        merchantCommission: 1.5,
-        maintenanceMode: false,
-    });
+    if (!query.data) return <LoadState {...query} />;
+    const { settings } = query.data;
 
-    const handleSettingChange = (key, value) => {
-        setSettings(prev => ({ ...prev, [key]: value }));
-        showNotification('success', 'Setting updated');
+    // Saved when the field loses focus, so half-typed values never apply
+    const handleSettingBlur = async (key, input) => {
+        const value = parseFloat(input.value);
+        if (value === settings[key]) return;
+
+        try {
+            if (Number.isNaN(value)) throw new Error('Enter a number');
+            await api.put('/admin/settings', { [key]: value });
+            showNotification('success', 'Setting updated');
+            query.reload();
+        } catch (error) {
+            input.value = settings[key];
+            showNotification('error', error.message);
+        }
     };
 
-    const handleExportData = () => {
-        exportData();
-        showNotification('success', 'Data exported successfully');
-    };
-
-    const handleImportData = () => {
-        const input = document.createElement('input');
-        input.type = 'file';
-        input.accept = '.json';
-        input.onchange = async (e) => {
-            const file = e.target.files[0];
-            if (file) {
-                const reader = new FileReader();
-                reader.onload = (event) => {
-                    const result = importData(event.target.result);
-                    if (result.success) {
-                        showNotification('success', 'Data imported successfully. Refresh the page to see changes.');
-                    } else {
-                        showNotification('error', result.error || 'Import failed');
-                    }
-                };
-                reader.readAsText(file);
+    const handleExport = async () => {
+        setExporting(true);
+        try {
+            const transactions = new Map(); // by ID: new ones arriving mid-export shift the pages
+            for (let page = 1, pages = 1; page <= pages; page++) {
+                const data = await api.get(withQuery('/admin/transactions', { page, limit: 100 }));
+                data.transactions.forEach(t => transactions.set(t.id, toTransaction(t)));
+                pages = data.pagination.totalPages;
             }
-        };
-        input.click();
-    };
-
-    const handleResetData = () => {
-        resetData();
-        resetTransactions();
-        setShowResetConfirm(false);
-        showNotification('success', 'Data reset to defaults');
+            downloadCsv(`transactions-${new Date().toISOString().slice(0, 10)}.csv`, [
+                ['Reference', 'Date', 'From', 'To', 'Type', 'Status', 'Amount', 'Fee', 'Description'],
+                ...[...transactions.values()].map(t =>
+                    [t.ref, t.timestamp, t.senderName, t.receiverName, t.type, t.status, t.amount, t.fee, t.description])
+            ]);
+        } catch (error) {
+            showNotification('error', error.message);
+        } finally {
+            setExporting(false);
+        }
     };
 
     const settingSections = [
@@ -90,7 +77,7 @@ const SystemSettings = () => {
                 },
                 {
                     key: 'defaultDailyLimit',
-                    label: 'Default Daily Limit',
+                    label: 'Daily Limit for New Users',
                     type: 'currency',
                     value: settings.defaultDailyLimit,
                 },
@@ -102,7 +89,7 @@ const SystemSettings = () => {
             settings: [
                 {
                     key: 'merchantCommission',
-                    label: 'Platform Commission Rate',
+                    label: 'Commission for New Merchants',
                     type: 'percentage',
                     value: settings.merchantCommission,
                 },
@@ -141,8 +128,9 @@ const SystemSettings = () => {
                                     <div className="flex items-center gap-2">
                                         <input
                                             type="number"
-                                            value={setting.value}
-                                            onChange={(e) => handleSettingChange(setting.key, parseFloat(e.target.value))}
+                                            key={setting.value}
+                                            defaultValue={setting.value}
+                                            onBlur={(e) => handleSettingBlur(setting.key, e.target)}
                                             className="w-32 input-field text-right"
                                             step={setting.type === 'percentage' ? 0.1 : 100}
                                         />
@@ -167,68 +155,20 @@ const SystemSettings = () => {
                     <div className="p-4 space-y-4">
                         <div className="flex items-center justify-between">
                             <div>
-                                <p className="font-medium text-gray-800">Export Data</p>
-                                <p className="text-sm text-gray-500">Download all data as JSON backup</p>
+                                <p className="font-medium text-gray-800">Export Transactions</p>
+                                <p className="text-sm text-gray-500">Download every transaction as a CSV file</p>
                             </div>
                             <button
-                                onClick={handleExportData}
+                                onClick={handleExport}
+                                disabled={exporting}
                                 className="btn-secondary flex items-center gap-2"
                             >
-                                <Download className="w-4 h-4" />
+                                {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
                                 Export
                             </button>
                         </div>
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <p className="font-medium text-gray-800">Import Data</p>
-                                <p className="text-sm text-gray-500">Restore from JSON backup</p>
-                            </div>
-                            <button
-                                onClick={handleImportData}
-                                className="btn-secondary flex items-center gap-2"
-                            >
-                                <Upload className="w-4 h-4" />
-                                Import
-                            </button>
-                        </div>
                     </div>
                 </div>
-
-                {/* Danger Zone */}
-                <div className="bg-white rounded-xl border border-red-200">
-                    <div className="flex items-center gap-3 p-4 border-b border-red-100 bg-red-50 rounded-t-xl">
-                        <div className="w-10 h-10 bg-red-100 rounded-lg flex items-center justify-center">
-                            <AlertTriangle className="w-5 h-5 text-red-600" />
-                        </div>
-                        <h2 className="font-semibold text-red-800">Danger Zone</h2>
-                    </div>
-                    <div className="p-4">
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <p className="font-medium text-gray-800">Reset All Data</p>
-                                <p className="text-sm text-gray-500">Reset to initial demo data</p>
-                            </div>
-                            <button
-                                onClick={() => setShowResetConfirm(true)}
-                                className="btn-danger flex items-center gap-2"
-                            >
-                                <RefreshCw className="w-4 h-4" />
-                                Reset Data
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-                {/* Reset Confirmation Modal */}
-                <ConfirmModal
-                    isOpen={showResetConfirm}
-                    onClose={() => setShowResetConfirm(false)}
-                    onConfirm={handleResetData}
-                    title="Reset All Data"
-                    message="This will reset all users, transactions, and settings to the initial demo state. This action cannot be undone."
-                    confirmText="Reset Everything"
-                    confirmVariant="danger"
-                />
             </div>
         </div>
     );

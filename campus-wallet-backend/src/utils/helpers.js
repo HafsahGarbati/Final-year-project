@@ -1,3 +1,5 @@
+const { FREE_DAILY_TRANSACTIONS, TRANSACTION_FEE } = require('../config/constants');
+
 /**
  * Generate unique transaction reference
  */
@@ -19,6 +21,16 @@ exports.formatCurrency = (amount) => {
 };
 
 /**
+ * Round to 2 decimal places (kobo), to match the DECIMAL(10, 2) columns
+ */
+exports.roundMoney = (amount) => Math.round((amount + Number.EPSILON) * 100) / 100;
+
+/**
+ * Pattern for a case-insensitive "contains" search, with % and _ taken literally
+ */
+exports.containsPattern = (text) => `%${text.replace(/[\\%_]/g, '\\$&')}%`;
+
+/**
  * Get today's date range (start and end)
  */
 exports.getTodayRange = () => {
@@ -31,15 +43,8 @@ exports.getTodayRange = () => {
 /**
  * Calculate transaction fee
  */
-exports.calculateFee = (dailyTransactionCount, isEligibleForFreeFee = true) => {
-    const FREE_TRANSACTIONS = 5;
-    const FEE_AMOUNT = 5;
-
-    if (isEligibleForFreeFee && dailyTransactionCount < FREE_TRANSACTIONS) {
-        return 0;
-    }
-    return FEE_AMOUNT;
-};
+exports.calculateFee = (dailyTransactionCount) =>
+    dailyTransactionCount < FREE_DAILY_TRANSACTIONS ? 0 : TRANSACTION_FEE;
 
 /**
  * Sanitize user object (remove sensitive fields)

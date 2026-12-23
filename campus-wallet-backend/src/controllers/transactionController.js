@@ -1,177 +1,127 @@
-const { Transaction, Wallet, User } = require('../models');
+const { Transaction, User } = require('../models');
 const sequelize = require('../config/database');
 const { Op } = require('sequelize');
-const { generateTransactionRef, getTodayRange, calculateFee } = require('../utils/helpers');
-const { MIN_TRANSACTION_AMOUNT, MAX_TRANSACTION_AMOUNT } = require('../config/constants');
+const AppError = require('../utils/AppError');
+const { lockWallets } = require('../utils/walletLock');
+const { assertAllowedAmount, assertWithinDailyLimit, countSpendsToday } = require('../utils/spending');
+const { generateTransactionRef, calculateFee, containsPattern, roundMoney } = require('../utils/helpers');
 
 /**
  * @route   POST /api/transactions/send
  * @desc    Send money to another user
  * @access  Private
  */
-exports.sendMoney = async (req, res) => {
-    const t = await sequelize.transaction();
-
+exports.sendMoney = async (req, res, next) => {
     try {
         const { receiverStudentId, amount, description } = req.body;
-        const numAmount = parseFloat(amount);
 
-        // Validate amount
-        if (numAmount < MIN_TRANSACTION_AMOUNT || numAmount > MAX_TRANSACTION_AMOUNT) {
-            return res.status(400).json({
-                success: false,
-                message: `Amount must be between ₦${MIN_TRANSACTION_AMOUNT} and ₦${MAX_TRANSACTION_AMOUNT}`
-            });
-        }
+        await assertAllowedAmount(amount);
 
         // Find receiver
         const receiver = await User.findOne({
             where: { studentId: receiverStudentId.toUpperCase() }
         });
+        if (!receiver) throw new AppError(404, 'Receiver not found');
+        if (receiver.id === req.user.id) throw new AppError(400, 'Cannot send money to yourself');
+        if (receiver.status !== 'active') throw new AppError(400, 'Receiver account is not active');
+        if (receiver.role === 'admin') throw new AppError(400, 'Cannot send money to an administrator');
 
-        if (!receiver) {
-            return res.status(404).json({
-                success: false,
-                message: 'Receiver not found'
-            });
-        }
+        // Any throw in here rolls everything back and releases the connection.
+        // Every query must get `transaction: t`, or it would wait for a second one.
+        const { transaction, newBalance } = await sequelize.transaction(async (t) => {
+            const [senderWallet, receiverWallet] = await lockWallets([req.user.id, receiver.id], t);
 
-        if (receiver.id === req.user.id) {
-            return res.status(400).json({
-                success: false,
-                message: 'Cannot send money to yourself'
-            });
-        }
+            if (senderWallet.status === 'frozen') throw new AppError(403, 'Your wallet is frozen');
+            if (receiverWallet.status === 'frozen') throw new AppError(400, 'Receiver wallet is frozen');
 
-        if (receiver.status !== 'active') {
-            return res.status(400).json({
-                success: false,
-                message: 'Receiver account is not active'
-            });
-        }
+            if (parseFloat(senderWallet.balance) < amount) {
+                throw new AppError(400, 'Insufficient balance');
+            }
 
-        // Get wallets with lock
-        const senderWallet = await Wallet.findOne({
-            where: { userId: req.user.id },
-            transaction: t,
-            lock: t.LOCK.UPDATE
-        });
+            // The sender's row is locked, so concurrent sends can't slip past these checks
+            await assertWithinDailyLimit(req.user, amount, t);
 
-        const receiverWallet = await Wallet.findOne({
-            where: { userId: receiver.id },
-            transaction: t,
-            lock: t.LOCK.UPDATE
-        });
+            const fee = calculateFee(await countSpendsToday(req.user.id, t));
+            const totalDeduction = roundMoney(amount + fee);
+            if (parseFloat(senderWallet.balance) < totalDeduction) {
+                throw new AppError(400, 'Insufficient balance (including fee)');
+            }
 
-        if (!senderWallet || !receiverWallet) {
-            await t.rollback();
-            return res.status(404).json({
-                success: false,
-                message: 'Wallet not found'
-            });
-        }
+            // Process transaction
+            senderWallet.balance = roundMoney(parseFloat(senderWallet.balance) - totalDeduction);
+            receiverWallet.balance = roundMoney(parseFloat(receiverWallet.balance) + amount);
+            await senderWallet.save({ transaction: t });
+            await receiverWallet.save({ transaction: t });
 
-        if (senderWallet.status === 'frozen') {
-            await t.rollback();
-            return res.status(403).json({
-                success: false,
-                message: 'Your wallet is frozen'
-            });
-        }
-
-        // Check balance
-        if (parseFloat(senderWallet.balance) < numAmount) {
-            await t.rollback();
-            return res.status(400).json({
-                success: false,
-                message: 'Insufficient balance'
-            });
-        }
-
-        // Check daily limit
-        const { start } = getTodayRange();
-        const todaySpent = await Transaction.sum('amount', {
-            where: {
+            const isPayment = receiver.role === 'merchant';
+            const created = await Transaction.create({
+                transactionRef: generateTransactionRef(),
                 senderId: req.user.id,
-                type: { [Op.in]: ['transfer', 'payment'] },
+                senderName: req.user.name,
+                receiverId: receiver.id,
+                receiverName: receiver.name,
+                amount,
+                fee,
+                type: isPayment ? 'payment' : 'transfer',
                 status: 'completed',
-                createdAt: { [Op.gte]: start }
-            }
-        }) || 0;
+                description: description || 'Money transfer',
+                category: isPayment ? 'Payment' : 'Transfer',
+                metadata: { feePaidBy: 'sender' },
+                completedAt: new Date()
+            }, { transaction: t });
 
-        if (todaySpent + numAmount > parseFloat(req.user.dailyLimit)) {
-            await t.rollback();
-            return res.status(400).json({
-                success: false,
-                message: 'Daily limit would be exceeded'
-            });
-        }
-
-        // Calculate fee
-        const todayTxCount = await Transaction.count({
-            where: {
-                senderId: req.user.id,
-                createdAt: { [Op.gte]: start }
-            }
+            return { transaction: created, newBalance: parseFloat(senderWallet.balance) };
         });
-        const fee = calculateFee(todayTxCount);
-        const totalDeduction = numAmount + fee;
-
-        if (parseFloat(senderWallet.balance) < totalDeduction) {
-            await t.rollback();
-            return res.status(400).json({
-                success: false,
-                message: 'Insufficient balance (including fee)'
-            });
-        }
-
-        // Process transaction
-        senderWallet.balance = parseFloat(senderWallet.balance) - totalDeduction;
-        receiverWallet.balance = parseFloat(receiverWallet.balance) + numAmount;
-
-        await senderWallet.save({ transaction: t });
-        await receiverWallet.save({ transaction: t });
-
-        // Create transaction record
-        const transactionRef = generateTransactionRef();
-        const transaction = await Transaction.create({
-            transactionRef,
-            senderId: req.user.id,
-            senderName: req.user.name,
-            receiverId: receiver.id,
-            receiverName: receiver.name,
-            amount: numAmount,
-            fee,
-            type: receiver.role === 'merchant' ? 'payment' : 'transfer',
-            status: 'completed',
-            description: description || 'Money transfer',
-            category: receiver.role === 'merchant' ? 'Payment' : 'Transfer',
-            completedAt: new Date()
-        }, { transaction: t });
-
-        await t.commit();
 
         res.json({
             success: true,
             message: 'Transfer successful',
             transaction: {
                 id: transaction.id,
-                ref: transactionRef,
-                amount: numAmount,
-                fee,
+                ref: transaction.transactionRef,
+                amount,
+                fee: parseFloat(transaction.fee),
                 receiverName: receiver.name,
                 receiverId: receiver.studentId,
-                newBalance: parseFloat(senderWallet.balance),
+                newBalance,
                 timestamp: transaction.completedAt
             }
         });
     } catch (error) {
-        await t.rollback();
-        console.error('Send money error:', error);
-        res.status(500).json({
-            success: false,
-            message: error.message
+        next(error);
+    }
+};
+
+/** Condition matching a search box against a transaction's text columns */
+const matchesSearch = (search) => ({
+    [Op.or]: ['transactionRef', 'senderName', 'receiverName', 'description']
+        .map(column => ({ [column]: { [Op.iLike]: containsPattern(search) } }))
+});
+exports.matchesSearch = matchesSearch;
+
+/**
+ * @route   GET /api/transactions/recipients?q=
+ * @desc    Find active students and merchants to send money to
+ * @access  Private
+ */
+exports.findRecipients = async (req, res, next) => {
+    try {
+        const pattern = { [Op.iLike]: containsPattern(req.query.q) };
+        const recipients = await User.findAll({
+            // Only what is needed to pick the right person: no contact details or balances
+            attributes: ['studentId', 'name', 'role'],
+            where: {
+                id: { [Op.ne]: req.user.id },
+                role: { [Op.in]: ['student', 'merchant'] },
+                status: 'active',
+                [Op.or]: [{ name: pattern }, { studentId: pattern }]
+            },
+            order: [['name', 'ASC']],
+            limit: 8
         });
+        res.json({ success: true, recipients });
+    } catch (error) {
+        next(error);
     }
 };
 
@@ -180,17 +130,18 @@ exports.sendMoney = async (req, res) => {
  * @desc    Get transaction history
  * @access  Private
  */
-exports.getTransactionHistory = async (req, res) => {
+exports.getTransactionHistory = async (req, res, next) => {
     try {
-        const { page = 1, limit = 10, type, status } = req.query;
+        const { page = 1, limit = 10, type, status, direction, search } = req.query;
         const offset = (parseInt(page) - 1) * parseInt(limit);
 
-        const where = {
-            [Op.or]: [
-                { senderId: req.user.id },
-                { receiverId: req.user.id }
-            ]
-        };
+        // A top-up has the user on both sides, but it is money received, not sent
+        const sent = { senderId: req.user.id, type: { [Op.ne]: 'load' } };
+        const received = { receiverId: req.user.id };
+        const side = { sent: [sent], received: [received] }[direction] || [sent, received];
+
+        const where = { [Op.and]: [{ [Op.or]: side }] };
+        if (search) where[Op.and].push(matchesSearch(search));
 
         if (type) where.type = type;
         if (status) where.status = status;
@@ -202,9 +153,13 @@ exports.getTransactionHistory = async (req, res) => {
             order: [['createdAt', 'DESC']]
         });
 
+        const total = async (party) =>
+            Number(await Transaction.sum('amount', { where: { [Op.and]: [where, party] } })) || 0;
+
         res.json({
             success: true,
             transactions,
+            totals: { sent: await total(sent), received: await total(received) },
             pagination: {
                 currentPage: parseInt(page),
                 totalPages: Math.ceil(count / parseInt(limit)),
@@ -213,10 +168,7 @@ exports.getTransactionHistory = async (req, res) => {
             }
         });
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: error.message
-        });
+        next(error);
     }
 };
 
@@ -225,7 +177,7 @@ exports.getTransactionHistory = async (req, res) => {
  * @desc    Get single transaction
  * @access  Private
  */
-exports.getTransaction = async (req, res) => {
+exports.getTransaction = async (req, res, next) => {
     try {
         const transaction = await Transaction.findOne({
             where: {
@@ -249,10 +201,7 @@ exports.getTransaction = async (req, res) => {
             transaction
         });
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: error.message
-        });
+        next(error);
     }
 };
 
@@ -261,7 +210,7 @@ exports.getTransaction = async (req, res) => {
  * @desc    Get recent transactions (last 5)
  * @access  Private
  */
-exports.getRecentTransactions = async (req, res) => {
+exports.getRecentTransactions = async (req, res, next) => {
     try {
         const transactions = await Transaction.findAll({
             where: {
@@ -279,9 +228,6 @@ exports.getRecentTransactions = async (req, res) => {
             transactions
         });
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: error.message
-        });
+        next(error);
     }
 };

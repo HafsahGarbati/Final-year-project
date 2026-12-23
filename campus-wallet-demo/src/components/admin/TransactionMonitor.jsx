@@ -1,5 +1,8 @@
-import { useState, useMemo } from 'react';
-import { useWallet } from '../../context/WalletContext';
+import { useState } from 'react';
+import { useApi } from '@/hooks/useApi';
+import { useDebounced } from '@/hooks/useDebounced';
+import { toTransaction, withQuery } from '@/lib/api';
+import LoadState from '../shared/LoadState';
 import {
     Search,
     Filter,
@@ -14,8 +17,6 @@ import { EmptyState } from '../shared/LoadingSpinner';
 import { formatCurrency, formatDate } from '../../utils/helpers';
 
 const TransactionMonitor = () => {
-    const { getAllTransactions } = useWallet();
-
     const [searchQuery, setSearchQuery] = useState('');
     const [filterType, setFilterType] = useState('all');
     const [filterStatus, setFilterStatus] = useState('all');
@@ -23,52 +24,24 @@ const TransactionMonitor = () => {
     const [currentPage, setCurrentPage] = useState(1);
     const itemsPerPage = 15;
 
-    const allTransactions = getAllTransactions(500);
+    const search = useDebounced(searchQuery.trim());
+    const query = useApi(withQuery('/admin/transactions', {
+        page: currentPage,
+        limit: itemsPerPage,
+        type: filterType,
+        status: filterStatus,
+        search
+    }));
 
-    // Filter transactions
-    const filteredTransactions = useMemo(() => {
-        return allTransactions.filter(txn => {
-            // Type filter
-            if (filterType !== 'all' && txn.type !== filterType) return false;
-
-            // Status filter
-            if (filterStatus !== 'all' && txn.status !== filterStatus) return false;
-
-            // Search filter
-            if (searchQuery) {
-                const query = searchQuery.toLowerCase();
-                const matchesRef = txn.ref?.toLowerCase().includes(query);
-                const matchesSender = txn.senderName?.toLowerCase().includes(query);
-                const matchesReceiver = txn.receiverName?.toLowerCase().includes(query);
-                const matchesDesc = txn.description?.toLowerCase().includes(query);
-                if (!matchesRef && !matchesSender && !matchesReceiver && !matchesDesc) return false;
-            }
-
-            return true;
-        });
-    }, [allTransactions, filterType, filterStatus, searchQuery]);
-
-    // Pagination
-    const totalPages = Math.ceil(filteredTransactions.length / itemsPerPage);
-    const paginatedTransactions = filteredTransactions.slice(
-        (currentPage - 1) * itemsPerPage,
-        currentPage * itemsPerPage
-    );
-
-    // Calculate stats
-    const stats = useMemo(() => {
-        const total = filteredTransactions.reduce((sum, txn) => sum + txn.amount, 0);
-        const completed = filteredTransactions.filter(t => t.status === 'completed').length;
-        const pending = filteredTransactions.filter(t => t.status === 'pending').length;
-        const failed = filteredTransactions.filter(t => t.status === 'failed').length;
-        return { total, completed, pending, failed, count: filteredTransactions.length };
-    }, [filteredTransactions]);
+    const paginatedTransactions = (query.data?.transactions || []).map(toTransaction);
+    const { totalPages, totalItems } = query.data?.pagination || { totalPages: 0, totalItems: 0 };
+    const stats = query.data?.summary || { volume: 0, completed: 0, pending: 0, failed: 0 };
 
     const typeFilters = [
         { id: 'all', label: 'All Types' },
         { id: 'payment', label: 'Payments' },
         { id: 'transfer', label: 'Transfers' },
-        { id: 'deposit', label: 'Deposits' },
+        { id: 'load', label: 'Deposits' },
     ];
 
     const statusFilters = [
@@ -85,9 +58,9 @@ const TransactionMonitor = () => {
                 <div className="flex items-center justify-between mb-6">
                     <div>
                         <h1 className="text-2xl font-bold text-gray-800">Transaction Monitor</h1>
-                        <p className="text-gray-500">{stats.count} transactions</p>
+                        <p className="text-gray-500">{totalItems} transactions</p>
                     </div>
-                    <button className="btn-secondary flex items-center gap-2">
+                    <button onClick={query.reload} disabled={query.loading} className="btn-secondary flex items-center gap-2">
                         <RefreshCw className="w-4 h-4" />
                         Refresh
                     </button>
@@ -97,7 +70,7 @@ const TransactionMonitor = () => {
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
                     <div className="bg-white p-4 rounded-xl border border-gray-100">
                         <p className="text-sm text-gray-500">Total Volume</p>
-                        <p className="text-xl font-bold text-gray-800">{formatCurrency(stats.total)}</p>
+                        <p className="text-xl font-bold text-gray-800">{formatCurrency(stats.volume)}</p>
                     </div>
                     <div className="bg-white p-4 rounded-xl border border-gray-100">
                         <p className="text-sm text-gray-500">Completed</p>
@@ -170,7 +143,7 @@ const TransactionMonitor = () => {
                 </div>
 
                 {/* Transactions List */}
-                {paginatedTransactions.length > 0 ? (
+                {!query.data ? <LoadState {...query} /> : paginatedTransactions.length > 0 ? (
                     <div className="space-y-3">
                         {paginatedTransactions.map((txn) => (
                             <TransactionCard

@@ -1,7 +1,8 @@
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { useWallet } from '../../context/WalletContext';
-import { getSystemStats } from '../../data/mockData';
+import { useApi } from '@/hooks/useApi';
+import { toTransaction } from '@/lib/api';
+import LoadState from '../shared/LoadState';
 import {
     Users,
     Store,
@@ -19,20 +20,21 @@ import { Badge } from '@/components/ui/badge';
 import { formatCurrency, getGreeting, getRelativeTime } from '../../utils/helpers';
 
 const AdminDashboard = () => {
-    const { currentUser, getAllUsers } = useAuth();
-    const { getAllTransactions } = useWallet();
+    const { currentUser } = useAuth();
+    const statsQuery = useApi('/admin/stats');
+    const recentQuery = useApi('/admin/transactions?limit=6');
 
-    const users = getAllUsers();
-    const transactions = getAllTransactions();
-    const stats = getSystemStats(users, transactions);
+    if (!statsQuery.data) return <LoadState {...statsQuery} />;
+    if (!recentQuery.data) return <LoadState {...recentQuery} />;
 
-    const recentTransactions = transactions.slice(0, 6);
+    const { users, transactions, systemBalance } = statsQuery.data.stats;
+    const recentTransactions = recentQuery.data.transactions.map(toTransaction);
 
     const statCards = [
-        { label: 'Users', value: stats.totalUsers, subvalue: `${stats.totalStudents} students`, icon: Users, color: 'bg-blue-100 text-blue-600' },
-        { label: 'Today', value: stats.todayTransactions, subvalue: formatCurrency(stats.todayVolume), icon: Activity, color: 'bg-green-100 text-green-600' },
-        { label: 'Active', value: stats.activeUsers, subvalue: `${stats.suspendedUsers} suspended`, icon: CheckCircle, color: 'bg-purple-100 text-purple-600' },
-        { label: 'Balance', value: formatCurrency(stats.totalSystemBalance), subvalue: 'Total in system', icon: DollarSign, color: 'bg-amber-100 text-amber-600' },
+        { label: 'Users', value: users.total, subvalue: `${users.students} students`, icon: Users, color: 'bg-blue-100 text-blue-600' },
+        { label: 'Today', value: transactions.today, subvalue: formatCurrency(transactions.todayVolume), icon: Activity, color: 'bg-green-100 text-green-600' },
+        { label: 'Active', value: users.active, subvalue: `${users.suspended} suspended`, icon: CheckCircle, color: 'bg-purple-100 text-purple-600' },
+        { label: 'Balance', value: formatCurrency(systemBalance), subvalue: 'Total in system', icon: DollarSign, color: 'bg-amber-100 text-amber-600' },
     ];
 
     const quickActions = [
@@ -144,33 +146,33 @@ const AdminDashboard = () => {
                                 <Users className="h-4 w-4 sm:h-5 sm:w-5 text-blue-600" />
                                 <span className="font-medium text-sm sm:text-base">Students</span>
                             </div>
-                            <Badge variant="secondary">{stats.totalStudents}</Badge>
+                            <Badge variant="secondary">{users.students}</Badge>
                         </div>
                         <div className="flex items-center justify-between p-2 sm:p-3 bg-purple-50 rounded-lg">
                             <div className="flex items-center gap-2 sm:gap-3">
                                 <Store className="h-4 w-4 sm:h-5 sm:w-5 text-purple-600" />
                                 <span className="font-medium text-sm sm:text-base">Merchants</span>
                             </div>
-                            <Badge variant="secondary">{stats.totalMerchants}</Badge>
+                            <Badge variant="secondary">{users.merchants}</Badge>
                         </div>
                         <div className="flex items-center justify-between p-2 sm:p-3 bg-green-50 rounded-lg">
                             <div className="flex items-center gap-2 sm:gap-3">
                                 <CheckCircle className="h-4 w-4 sm:h-5 sm:w-5 text-green-600" />
                                 <span className="font-medium text-sm sm:text-base">Active</span>
                             </div>
-                            <Badge variant="secondary">{stats.activeUsers}</Badge>
+                            <Badge variant="secondary">{users.active}</Badge>
                         </div>
-                        {stats.suspendedUsers > 0 && (
+                        {users.suspended > 0 && (
                             <div className="flex items-center justify-between p-2 sm:p-3 bg-red-50 rounded-lg">
                                 <div className="flex items-center gap-2 sm:gap-3">
                                     <AlertTriangle className="h-4 w-4 sm:h-5 sm:w-5 text-red-600" />
                                     <span className="font-medium text-sm sm:text-base">Suspended</span>
                                 </div>
-                                <Badge variant="destructive">{stats.suspendedUsers}</Badge>
+                                <Badge variant="destructive">{users.suspended}</Badge>
                             </div>
                         )}
                         <div className="pt-3 sm:pt-4 text-center border-t">
-                            <p className="text-2xl sm:text-3xl font-bold">{stats.totalTransactions}</p>
+                            <p className="text-2xl sm:text-3xl font-bold">{transactions.total}</p>
                             <p className="text-xs sm:text-sm text-muted-foreground">Total Transactions</p>
                         </div>
                     </CardContent>

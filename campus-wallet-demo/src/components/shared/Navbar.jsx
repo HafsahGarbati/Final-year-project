@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -24,10 +24,15 @@ import { Separator } from '@/components/ui/separator';
 import { formatCurrency, getInitials } from '../../utils/helpers';
 
 const Navbar = () => {
-    const { currentUser, logout } = useAuth();
+    const { currentUser, logout, refreshUser } = useAuth();
     const location = useLocation();
     const navigate = useNavigate();
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+    // Keep the balance current: someone may have paid us since the last page
+    useEffect(() => {
+        refreshUser().catch(() => { }); // the page itself reports connection errors
+    }, [location.pathname, refreshUser]);
 
     const handleLogout = () => {
         logout();

@@ -1,6 +1,8 @@
-import { useState, useMemo } from 'react';
+import { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { useWallet } from '../../context/WalletContext';
+import { useApi } from '@/hooks/useApi';
+import { toTransaction, withQuery } from '@/lib/api';
+import LoadState from '../shared/LoadState';
 import {
     Calendar,
     TrendingUp,
@@ -12,56 +14,32 @@ import {
 } from 'lucide-react';
 import TransactionCard from '../shared/TransactionCard';
 import { EmptyState } from '../shared/LoadingSpinner';
-import { formatCurrency, formatDateShort } from '../../utils/helpers';
+import { formatCurrency, downloadCsv } from '../../utils/helpers';
 
 const SalesReport = () => {
     const { currentUser } = useAuth();
-    const { getMerchantSales, getTransactionHistory } = useWallet();
 
     const [dateRange, setDateRange] = useState('today'); // today, week, month
     const [currentPage, setCurrentPage] = useState(1);
     const itemsPerPage = 10;
 
-    // Calculate date ranges
-    const getDateRange = (range) => {
-        const now = new Date();
-        let start, end = now;
-
-        switch (range) {
-            case 'today':
-                start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-                break;
-            case 'week':
-                start = new Date(now);
-                start.setDate(now.getDate() - 7);
-                break;
-            case 'month':
-                start = new Date(now.getFullYear(), now.getMonth(), 1);
-                break;
-            default:
-                start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-        }
-
-        return { start, end };
+    const query = useApi(withQuery('/merchants/sales', { period: dateRange }));
+    const sales = query.data?.sales;
+    const salesData = {
+        total: sales?.totalSales || 0,
+        count: sales?.transactionCount || 0,
+        transactions: (sales?.transactions || []).map(toTransaction)
     };
 
-    const { start, end } = getDateRange(dateRange);
-    const salesData = getMerchantSales(currentUser?.id, start, end);
-
-    // Get unique customers
-    const uniqueCustomers = useMemo(() => {
-        const customerIds = new Set(salesData.transactions.map(t => t.senderId));
-        return customerIds.size;
-    }, [salesData.transactions]);
+    const uniqueCustomers = new Set(salesData.transactions.map(t => t.senderId)).size;
 
     // Average transaction
     const avgTransaction = salesData.count > 0
         ? salesData.total / salesData.count
         : 0;
 
-    // Commission (simulated)
-    const commission = salesData.total * (currentUser?.commissionRate || 1.5) / 100;
-    const netRevenue = salesData.total - commission;
+    const commission = sales?.totalFees || 0;
+    const netRevenue = sales?.netRevenue || 0;
 
     // Pagination
     const totalPages = Math.ceil(salesData.transactions.length / itemsPerPage);
@@ -70,9 +48,15 @@ const SalesReport = () => {
         currentPage * itemsPerPage
     );
 
+    const handleExport = () => downloadCsv(`sales-${dateRange}.csv`, [
+        ['Reference', 'Date', 'Customer', 'Customer ID', 'Description', 'Amount', 'Platform fee'],
+        ...salesData.transactions.map(t => [t.ref, t.timestamp, t.senderName, t.sender?.studentId, t.description, t.amount,
+            t.metadata?.feePaidBy === 'sender' ? 0 : t.fee])
+    ]);
+
     const dateRangeButtons = [
         { id: 'today', label: 'Today' },
-        { id: 'week', label: 'This Week' },
+        { id: 'week', label: 'Last 7 Days' },
         { id: 'month', label: 'This Month' },
     ];
 
@@ -113,7 +97,11 @@ const SalesReport = () => {
                         <h1 className="text-2xl font-bold text-gray-800">Sales Report</h1>
                         <p className="text-gray-500">{currentUser?.name}</p>
                     </div>
-                    <button className="btn-secondary flex items-center gap-2">
+                    <button
+                        onClick={handleExport}
+                        disabled={salesData.count === 0}
+                        className="btn-secondary flex items-center gap-2"
+                    >
                         <Download className="w-4 h-4" />
                         Export
                     </button>
@@ -144,6 +132,7 @@ const SalesReport = () => {
                     </div>
                 </div>
 
+                {!query.data ? <LoadState {...query} /> : <>
                 {/* Stats Grid */}
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
                     {stats.map((stat, idx) => (
@@ -166,7 +155,7 @@ const SalesReport = () => {
                             <span className="font-medium text-gray-800">{formatCurrency(salesData.total)}</span>
                         </div>
                         <div className="flex items-center justify-between py-2">
-                            <span className="text-gray-600">Platform Fee ({currentUser?.commissionRate || 1.5}%)</span>
+                            <span className="text-gray-600">Platform Fees</span>
                             <span className="font-medium text-red-600">-{formatCurrency(commission)}</span>
                         </div>
                         <div className="flex items-center justify-between py-3 border-t border-gray-100">
@@ -226,6 +215,7 @@ const SalesReport = () => {
                         </div>
                     )}
                 </div>
+                </>}
             </div>
         </div>
     );

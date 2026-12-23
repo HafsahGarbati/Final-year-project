@@ -1,21 +1,21 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { useNotification } from '../../context/NotificationContext';
 import {
-    QrCode,
     Copy,
     Check,
     RefreshCw,
-    Clock,
-    Share2
+    Clock
 } from 'lucide-react';
 import { formatCurrency, getInitials } from '../../utils/helpers';
 
 const QRCodeDisplay = () => {
     const { currentUser } = useAuth();
+    const { showNotification } = useNotification();
     const [amount, setAmount] = useState('');
     const [copied, setCopied] = useState(false);
     const [timeLeft, setTimeLeft] = useState(300); // 5 minutes
-    const [qrKey, setQrKey] = useState(Date.now());
+    const [qrKey, setQrKey] = useState(() => Date.now());
 
     // Countdown timer
     useEffect(() => {
@@ -39,8 +39,14 @@ const QRCodeDisplay = () => {
         return `${mins}:${secs.toString().padStart(2, '0')}`;
     };
 
-    const handleCopyId = () => {
-        navigator.clipboard.writeText(currentUser?.id || '');
+    const handleCopyId = async () => {
+        try {
+            // Undefined over plain http, which is how a campus LAN serves this app
+            await navigator.clipboard.writeText(currentUser?.studentId || '');
+        } catch {
+            showNotification('info', `Your ID is ${currentUser?.studentId}`);
+            return;
+        }
         setCopied(true);
         setTimeout(() => setCopied(false), 2000);
     };
@@ -56,7 +62,7 @@ const QRCodeDisplay = () => {
         const pattern = [];
 
         // Create a deterministic pattern based on user ID
-        const seed = currentUser?.id?.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0) || 0;
+        const seed = currentUser?.studentId?.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0) || 0;
 
         for (let i = 0; i < size; i++) {
             const row = [];
@@ -105,7 +111,7 @@ const QRCodeDisplay = () => {
                         </div>
                         <div>
                             <p className="font-semibold text-gray-800">{currentUser?.name}</p>
-                            <p className="text-sm text-gray-500">{currentUser?.id}</p>
+                            <p className="text-sm text-gray-500">{currentUser?.studentId}</p>
                         </div>
                     </div>
 

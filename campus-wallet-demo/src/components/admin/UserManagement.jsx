@@ -1,5 +1,8 @@
-import { useState, useMemo } from 'react';
-import { useAuth } from '../../context/AuthContext';
+import { useState } from 'react';
+import { useApi } from '@/hooks/useApi';
+import { useDebounced } from '@/hooks/useDebounced';
+import { api, withQuery } from '@/lib/api';
+import LoadState from '../shared/LoadState';
 import { useNotification } from '../../context/NotificationContext';
 import {
     Search,
@@ -19,74 +22,73 @@ import Modal from '../shared/Modal';
 import { formatCurrency, formatDate, getInitials, getStatusColor } from '../../utils/helpers';
 
 const UserManagement = () => {
-    const { getAllUsers, toggleUserStatus, addFundsToUser, getUserById } = useAuth();
     const { showNotification } = useNotification();
 
     const [searchQuery, setSearchQuery] = useState('');
     const [filterRole, setFilterRole] = useState('all');
     const [filterStatus, setFilterStatus] = useState('all');
-    const [selectedUser, setSelectedUser] = useState(null);
+    const [selectedUserId, setSelectedUserId] = useState(null);
+    const [saving, setSaving] = useState(false);
     const [showDetailsModal, setShowDetailsModal] = useState(false);
     const [showAddFundsModal, setShowAddFundsModal] = useState(false);
     const [fundsAmount, setFundsAmount] = useState('');
     const [currentPage, setCurrentPage] = useState(1);
     const itemsPerPage = 10;
 
-    const allUsers = getAllUsers();
+    const search = useDebounced(searchQuery.trim());
+    const query = useApi(withQuery('/admin/users', {
+        page: currentPage,
+        limit: itemsPerPage,
+        role: filterRole,
+        status: filterStatus,
+        search
+    }));
 
-    // Filter users
-    const filteredUsers = useMemo(() => {
-        return allUsers.filter(user => {
-            // Role filter
-            if (filterRole !== 'all' && user.role !== filterRole) return false;
+    const withBalance = (user) => ({
+        ...user,
+        walletBalance: user.wallet ? Number(user.wallet.balance) : undefined
+    });
+    const paginatedUsers = (query.data?.users || []).map(withBalance);
+    const { totalPages, totalItems } = query.data?.pagination || { totalPages: 0, totalItems: 0 };
 
-            // Status filter
-            if (filterStatus !== 'all' && user.status !== filterStatus) return false;
+    // Loaded on its own, so the open dialog survives a change that filters the user out of the list
+    const detailsQuery = useApi(selectedUserId && `/admin/users/${selectedUserId}`);
+    const selectedUser = detailsQuery.data?.user.id === selectedUserId ? withBalance(detailsQuery.data.user) : null;
 
-            // Search filter
-            if (searchQuery) {
-                const query = searchQuery.toLowerCase();
-                const matchesName = user.name?.toLowerCase().includes(query);
-                const matchesId = user.id?.toLowerCase().includes(query);
-                const matchesEmail = user.email?.toLowerCase().includes(query);
-                if (!matchesName && !matchesId && !matchesEmail) return false;
-            }
-
+    // Run a change, then show the server's new state
+    const save = async (change, message) => {
+        setSaving(true);
+        try {
+            await change();
+            showNotification('success', message);
+            query.reload();
+            detailsQuery.reload();
             return true;
-        });
-    }, [allUsers, filterRole, filterStatus, searchQuery]);
-
-    // Pagination
-    const totalPages = Math.ceil(filteredUsers.length / itemsPerPage);
-    const paginatedUsers = filteredUsers.slice(
-        (currentPage - 1) * itemsPerPage,
-        currentPage * itemsPerPage
-    );
-
-    // Handle toggle status
-    const handleToggleStatus = (userId) => {
-        const result = toggleUserStatus(userId);
-        if (result.success) {
-            showNotification('success', `User ${result.status === 'active' ? 'activated' : 'suspended'}`);
-            // Refresh selected user if modal is open
-            if (selectedUser && selectedUser.id === userId) {
-                setSelectedUser(getUserById(userId));
-            }
+        } catch (error) {
+            showNotification('error', error.message);
+            return false;
+        } finally {
+            setSaving(false);
         }
     };
 
-    // Handle add funds
-    const handleAddFunds = () => {
-        if (!selectedUser || !fundsAmount) return;
+    const handleToggleStatus = (user) => {
+        const status = user.status === 'active' ? 'suspended' : 'active';
+        return save(
+            () => api.put(`/admin/users/${user.id}/status`, { status }),
+            `${user.name} ${status === 'active' ? 'activated' : 'suspended'}`
+        );
+    };
 
-        const result = addFundsToUser(selectedUser.id, parseFloat(fundsAmount));
-        if (result.success) {
-            showNotification('success', `Added ${formatCurrency(parseFloat(fundsAmount))} to ${selectedUser.name}`);
+    const handleAddFunds = async () => {
+        const amount = parseFloat(fundsAmount);
+        const saved = await save(
+            () => api.post(`/admin/users/${selectedUser.id}/add-funds`, { amount }),
+            `Added ${formatCurrency(amount)} to ${selectedUser.name}`
+        );
+        if (saved) {
             setShowAddFundsModal(false);
             setFundsAmount('');
-            setSelectedUser(getUserById(selectedUser.id));
-        } else {
-            showNotification('error', result.error);
         }
     };
 
@@ -127,7 +129,7 @@ const UserManagement = () => {
                 {/* Header */}
                 <div className="mb-6">
                     <h1 className="text-2xl font-bold text-gray-800">User Management</h1>
-                    <p className="text-gray-500">{filteredUsers.length} users found</p>
+                    <p className="text-gray-500">{totalItems} users found</p>
                 </div>
 
                 {/* Filters */}
@@ -186,6 +188,8 @@ const UserManagement = () => {
                     </div>
                 </div>
 
+                {!query.data && <LoadState {...query} />}
+
                 {/* Users Table */}
                 <div className="bg-white rounded-xl border border-gray-100 overflow-hidden">
                     <div className="overflow-x-auto">
@@ -211,7 +215,7 @@ const UserManagement = () => {
                                                     </div>
                                                     <div>
                                                         <p className="font-medium text-gray-800">{user.name}</p>
-                                                        <p className="text-sm text-gray-500">{user.id}</p>
+                                                        <p className="text-sm text-gray-500">{user.studentId}</p>
                                                     </div>
                                                 </div>
                                             </td>
@@ -239,7 +243,7 @@ const UserManagement = () => {
                                                 <div className="flex items-center justify-end gap-2">
                                                     <button
                                                         onClick={() => {
-                                                            setSelectedUser(user);
+                                                            setSelectedUserId(user.id);
                                                             setShowDetailsModal(true);
                                                         }}
                                                         className="p-2 hover:bg-gray-100 rounded-lg text-gray-500 hover:text-gray-700"
@@ -249,7 +253,8 @@ const UserManagement = () => {
                                                     </button>
                                                     {user.role !== 'admin' && (
                                                         <button
-                                                            onClick={() => handleToggleStatus(user.id)}
+                                                            onClick={() => handleToggleStatus(user)}
+                                                            disabled={saving}
                                                             className={`p-2 rounded-lg ${user.status === 'active'
                                                                     ? 'hover:bg-red-50 text-red-500 hover:text-red-700'
                                                                     : 'hover:bg-emerald-50 text-emerald-500 hover:text-emerald-700'
@@ -297,11 +302,12 @@ const UserManagement = () => {
                     isOpen={showDetailsModal}
                     onClose={() => {
                         setShowDetailsModal(false);
-                        setSelectedUser(null);
+                        setSelectedUserId(null);
                     }}
                     title="User Details"
                     size="large"
                 >
+                    {!selectedUser && <LoadState {...detailsQuery} />}
                     {selectedUser && (
                         <div className="space-y-6">
                             {/* User header */}
@@ -327,7 +333,7 @@ const UserManagement = () => {
                             <div className="grid grid-cols-2 gap-4">
                                 <div className="bg-gray-50 rounded-lg p-3">
                                     <p className="text-sm text-gray-500">User ID</p>
-                                    <p className="font-medium text-gray-800">{selectedUser.id}</p>
+                                    <p className="font-medium text-gray-800">{selectedUser.studentId}</p>
                                 </div>
                                 <div className="bg-gray-50 rounded-lg p-3">
                                     <p className="text-sm text-gray-500">Phone</p>
@@ -362,8 +368,9 @@ const UserManagement = () => {
                                     )}
                                     <button
                                         onClick={() => {
-                                            handleToggleStatus(selectedUser.id);
+                                            handleToggleStatus(selectedUser);
                                         }}
+                                        disabled={saving}
                                         className={selectedUser.status === 'active' ? 'btn-danger' : 'btn-success'}
                                     >
                                         {selectedUser.status === 'active' ? 'Suspend User' : 'Activate User'}
@@ -404,7 +411,7 @@ const UserManagement = () => {
                             </div>
                             <button
                                 onClick={handleAddFunds}
-                                disabled={!fundsAmount || parseFloat(fundsAmount) <= 0}
+                                disabled={saving || !fundsAmount || parseFloat(fundsAmount) <= 0}
                                 className="w-full btn-primary disabled:opacity-50"
                             >
                                 Add Funds

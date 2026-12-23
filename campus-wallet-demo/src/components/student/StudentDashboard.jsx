@@ -1,6 +1,8 @@
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { useWallet } from '../../context/WalletContext';
+import { useApi } from '@/hooks/useApi';
+import { toTransaction } from '@/lib/api';
+import LoadState from '../shared/LoadState';
 import {
     Send,
     Download,
@@ -19,18 +21,19 @@ import { formatCurrency, getGreeting, getRelativeTime } from '../../utils/helper
 
 const StudentDashboard = () => {
     const { currentUser } = useAuth();
-    const { getRecentTransactions, getBalance } = useWallet();
+    const summaryQuery = useApi('/wallet/summary');
+    const recentQuery = useApi('/transactions/recent');
 
-    const recentTransactions = getRecentTransactions(5);
-    const balance = getBalance();
+    if (!summaryQuery.data) return <LoadState {...summaryQuery} />;
+    if (!recentQuery.data) return <LoadState {...recentQuery} />;
 
-    const dailySpent = currentUser?.dailySpent || 0;
-    const dailyLimit = currentUser?.dailyLimit || 50000;
-    const dailyProgress = (dailySpent / dailyLimit) * 100;
+    const { balance, dailySpent, dailyLimit, monthSent, monthReceived, selfTopUpEnabled } = summaryQuery.data.summary;
+    const recentTransactions = recentQuery.data.transactions.map(toTransaction);
+    const dailyProgress = dailyLimit > 0 ? (dailySpent / dailyLimit) * 100 : 100;
 
     const quickActions = [
         { label: 'Send Money', icon: Send, path: '/student/send', variant: 'default' },
-        { label: 'Load Funds', icon: Download, path: '/student/load', variant: 'secondary' },
+        ...(selfTopUpEnabled ? [{ label: 'Load Funds', icon: Download, path: '/student/load', variant: 'secondary' }] : []),
         { label: 'Show QR', icon: QrCode, path: '/student/qr', variant: 'secondary' },
         { label: 'History', icon: Clock, path: '/student/history', variant: 'secondary' },
     ];
@@ -78,7 +81,7 @@ const StudentDashboard = () => {
             </Card>
 
             {/* Quick Actions */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 sm:auto-cols-fr sm:grid-flow-col sm:grid-cols-none gap-3">
                 {quickActions.map((action) => (
                     <Link key={action.label} to={action.path} className="block">
                         <Button
@@ -157,7 +160,7 @@ const StudentDashboard = () => {
                             </div>
                             <div className="min-w-0">
                                 <p className="text-[10px] sm:text-xs text-muted-foreground">Received This Month</p>
-                                <p className="text-base sm:text-lg font-bold truncate">{formatCurrency(18500)}</p>
+                                <p className="text-base sm:text-lg font-bold truncate">{formatCurrency(monthReceived)}</p>
                             </div>
                         </div>
                     </CardContent>
@@ -170,7 +173,7 @@ const StudentDashboard = () => {
                             </div>
                             <div className="min-w-0">
                                 <p className="text-[10px] sm:text-xs text-muted-foreground">Spent This Month</p>
-                                <p className="text-base sm:text-lg font-bold truncate">{formatCurrency(12300)}</p>
+                                <p className="text-base sm:text-lg font-bold truncate">{formatCurrency(monthSent)}</p>
                             </div>
                         </div>
                     </CardContent>

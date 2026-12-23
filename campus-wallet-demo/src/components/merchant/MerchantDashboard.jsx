@@ -1,6 +1,8 @@
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { useWallet } from '../../context/WalletContext';
+import { useApi } from '@/hooks/useApi';
+import { toTransaction } from '@/lib/api';
+import LoadState from '../shared/LoadState';
 import {
     ScanLine,
     TrendingUp,
@@ -20,20 +22,14 @@ import { formatCurrency, getGreeting, getRelativeTime } from '../../utils/helper
 
 const MerchantDashboard = () => {
     const { currentUser } = useAuth();
-    const { getMerchantSales, getTransactionHistory } = useWallet();
+    const statsQuery = useApi('/merchants/stats');
+    const recentQuery = useApi('/transactions/recent');
 
-    const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const todaySales = getMerchantSales(currentUser?.id, todayStart, now);
+    if (!statsQuery.data) return <LoadState {...statsQuery} />;
+    if (!recentQuery.data) return <LoadState {...recentQuery} />;
 
-    const weekStart = new Date(now);
-    weekStart.setDate(now.getDate() - 7);
-    const weekSales = getMerchantSales(currentUser?.id, weekStart, now);
-
-    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-    const monthSales = getMerchantSales(currentUser?.id, monthStart, now);
-
-    const recentTransactions = getTransactionHistory(currentUser?.id, 5);
+    const { today: todaySales, week: weekSales, month: monthSales } = statsQuery.data.stats;
+    const recentTransactions = recentQuery.data.transactions.map(toTransaction);
 
     const stats = [
         { label: "Today", value: formatCurrency(todaySales.total), subvalue: `${todaySales.count} txns`, icon: DollarSign, color: 'bg-green-100 text-green-600' },

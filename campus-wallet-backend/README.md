@@ -5,7 +5,7 @@ A Node.js/Express REST API for the BUK Pay campus digital wallet system.
 ## 🚀 Quick Start
 
 ### Prerequisites
-- Node.js 18+
+- Node.js 20+
 - PostgreSQL database
 
 ### Setup
@@ -16,13 +16,8 @@ npm install
 ```
 
 2. **Configure environment:**
-Edit `.env` file with your database credentials:
-```
-DB_HOST=localhost
-DB_NAME=campus_wallet
-DB_USER=postgres
-DB_PASSWORD=your_password
-```
+Copy `.env.example` to `.env`, then fill in your database credentials and a `JWT_SECRET`
+(the server won't start without one).
 
 3. **Create PostgreSQL database:**
 ```sql
@@ -33,6 +28,13 @@ CREATE DATABASE campus_wallet;
 ```bash
 npm run seed
 ```
+This is the only way an admin account gets created. It erases the database, so it refuses to
+run once users exist; `npm run seed -- --force` overrides that.
+
+With Docker, run it once after the first `docker compose up`:
+```bash
+docker compose exec backend npm run seed
+```
 
 5. **Start the server:**
 ```bash
@@ -41,6 +43,14 @@ npm start      # Production
 ```
 
 Server runs at `http://localhost:5000`
+
+### Tests
+
+The tests need PostgreSQL and a separate database, which they wipe on every run:
+```bash
+createdb campus_wallet_test
+npm test
+```
 
 ## 📋 Demo Credentials
 
@@ -53,24 +63,26 @@ Server runs at `http://localhost:5000`
 ## 🛣️ API Endpoints
 
 ### Authentication
-- `POST /api/auth/register` - Register new user
+- `POST /api/auth/register` - Register a student, or a merchant (suspended until an admin activates it)
 - `POST /api/auth/login` - Login
 - `GET /api/auth/me` - Get current user
 - `PUT /api/auth/change-pin` - Change PIN
 
 ### Wallet
 - `GET /api/wallet/balance` - Get balance
-- `POST /api/wallet/load` - Load funds
+- `POST /api/wallet/load` - Load funds (disabled unless `ALLOW_SELF_TOPUP=true`)
 - `GET /api/wallet/summary` - Get wallet summary
 
 ### Transactions
 - `POST /api/transactions/send` - Send money
-- `GET /api/transactions/history` - Transaction history
+- `GET /api/transactions/recipients?q=` - Find someone to send money to
+- `GET /api/transactions/history` - Transaction history (`direction`, `search`, `type`, `status`, `page`, `limit`)
 - `GET /api/transactions/recent` - Recent transactions
 - `GET /api/transactions/:id` - Get transaction details
 
 ### Merchants (Merchant only)
 - `POST /api/merchants/process-payment` - Process payment
+- `GET /api/merchants/students/:studentId` - Look up a student before charging
 - `GET /api/merchants/sales` - Get sales data
 - `GET /api/merchants/stats` - Get merchant stats
 
@@ -81,6 +93,8 @@ Server runs at `http://localhost:5000`
 - `POST /api/admin/users/:id/add-funds` - Add funds
 - `GET /api/admin/transactions` - All transactions
 - `GET /api/admin/stats` - System statistics
+- `GET /api/admin/settings` - Get system settings
+- `PUT /api/admin/settings` - Change system settings
 
 ## 🔐 Authentication
 

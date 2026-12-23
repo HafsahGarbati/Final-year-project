@@ -2,6 +2,7 @@ const User = require('./User');
 const Wallet = require('./Wallet');
 const Transaction = require('./Transaction');
 const Merchant = require('./Merchant');
+const Setting = require('./Setting');
 
 // User <-> Wallet (1:1)
 User.hasOne(Wallet, { foreignKey: 'userId', as: 'wallet' });
@@ -23,5 +24,6 @@ module.exports = {
     User,
     Wallet,
     Transaction,
-    Merchant
+    Merchant,
+    Setting
 };

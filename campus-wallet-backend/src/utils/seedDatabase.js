@@ -4,7 +4,9 @@ const bcrypt = require('bcrypt');
 
 /**
  * Seed Database with Demo Data
- * Run with: node src/utils/seedDatabase.js
+ * Run with: npm run seed
+ * This drops every table, so it refuses to touch a database that already has
+ * users unless you pass --force: npm run seed -- --force
  */
 async function seedDatabase() {
     try {
@@ -13,6 +15,11 @@ async function seedDatabase() {
         // Connect to database
         await sequelize.authenticate();
         console.log('✅ Database connected');
+
+        await sequelize.sync();
+        if (await User.count() > 0 && !process.argv.includes('--force')) {
+            throw new Error('Database already has users. To erase everything and reseed: npm run seed -- --force');
+        }
 
         // Sync models (force: true will drop existing tables)
         await sequelize.sync({ force: true });
@@ -173,7 +180,7 @@ async function seedDatabase() {
             name: 'System Administrator',
             email: 'admin@campus.edu',
             phone: '08001234567',
-            pin: hashedPin,
+            pin: '1234', // User.create hashes this itself; bulkCreate above does not
             role: 'admin',
             status: 'active'
         });
@@ -268,7 +275,7 @@ async function seedDatabase() {
 
         process.exit(0);
     } catch (error) {
-        console.error('❌ Seed failed:', error);
+        console.error('❌ Seed failed:', error.message);
         process.exit(1);
     }
 }

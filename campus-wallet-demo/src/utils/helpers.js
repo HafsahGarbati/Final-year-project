@@ -62,57 +62,29 @@ export const validateId = (id) => {
 };
 
 /**
- * Validate amount is positive and within limits
+ * Round to 2 decimal places (kobo)
  */
-export const validateAmount = (amount, balance, dailyLimit, dailySpent = 0) => {
+export const roundMoney = (amount) => Math.round((amount + Number.EPSILON) * 100) / 100;
+
+/**
+ * Quick check before asking the server, which enforces the real limits
+ */
+export const validateAmount = (amount, balance = Infinity) => {
     const numAmount = parseFloat(amount);
 
     if (isNaN(numAmount) || numAmount <= 0) {
         return { valid: false, error: 'Please enter a valid amount' };
     }
 
-    if (numAmount < 10) {
-        return { valid: false, error: 'Minimum transaction amount is ₦10' };
-    }
-
-    if (numAmount > 50000) {
-        return { valid: false, error: 'Maximum single transaction is ₦50,000' };
+    if (roundMoney(numAmount) !== numAmount) {
+        return { valid: false, error: 'Amount can have at most 2 decimal places' };
     }
 
     if (numAmount > balance) {
         return { valid: false, error: 'Insufficient balance' };
     }
 
-    if (dailyLimit && (dailySpent + numAmount > dailyLimit)) {
-        return { valid: false, error: `Daily limit of ${formatCurrency(dailyLimit)} would be exceeded` };
-    }
-
     return { valid: true };
-};
-
-/**
- * Calculate transaction fee (0% for demo)
- */
-export const calculateFee = (amount, type = 'transfer') => {
-    // For demo purposes, we're not charging fees
-    // Can be modified to add fee structure
-    return 0;
-};
-
-/**
- * Generate unique ID
- */
-export const generateId = () => {
-    return `${Date.now().toString(36)}${Math.random().toString(36).substring(2, 8)}`.toUpperCase();
-};
-
-/**
- * Generate transaction reference
- */
-export const generateTransactionRef = () => {
-    const timestamp = Date.now().toString(36).toUpperCase();
-    const random = Math.random().toString(36).substring(2, 6).toUpperCase();
-    return `REF-${timestamp}-${random}`;
 };
 
 /**
@@ -142,7 +114,7 @@ export const getTransactionTypeLabel = (type) => {
     const labels = {
         payment: 'Payment',
         transfer: 'Transfer',
-        deposit: 'Deposit',
+        load: 'Deposit',
         withdrawal: 'Withdrawal',
         refund: 'Refund'
     };
@@ -165,15 +137,22 @@ export const getStatusColor = (status) => {
 };
 
 /**
- * Simulate async delay (for realistic loading)
+ * Download rows as a CSV file
  */
-export const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
-
-/**
- * Generate random amount for demo
- */
-export const generateRandomAmount = (min = 100, max = 5000) => {
-    return Math.floor(Math.random() * (max - min + 1)) + min;
+export const downloadCsv = (filename, rows) => {
+    const cell = (value) => {
+        const text = String(value ?? '');
+        // A leading = + - @ would run as a formula when opened in Excel
+        const safe = typeof value === 'string' && /^[=+\-@]/.test(text) ? `'${text}` : text;
+        return `"${safe.replace(/"/g, '""')}"`;
+    };
+    const csv = rows.map(row => row.map(cell).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
 };
 
 /**

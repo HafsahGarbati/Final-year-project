@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { useWallet } from '../../context/WalletContext';
+import { useApi } from '@/hooks/useApi';
+import { useDebounced } from '@/hooks/useDebounced';
+import { api, withQuery } from '@/lib/api';
 import {
     Send,
     ArrowLeft,
@@ -17,12 +19,11 @@ import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Separator } from '@/components/ui/separator';
-import { formatCurrency, validateAmount, getInitials } from '../../utils/helpers';
+import { formatCurrency, getInitials, validateAmount } from '../../utils/helpers';
 
 const SendMoney = () => {
     const navigate = useNavigate();
-    const { currentUser, getAllUsers, getUserById } = useAuth();
-    const { sendMoney, loading } = useWallet();
+    const { currentUser, refreshUser } = useAuth();
 
     const [step, setStep] = useState(1);
     const [recipient, setRecipient] = useState(null);
@@ -32,16 +33,16 @@ const SendMoney = () => {
     const [error, setError] = useState('');
     const [transaction, setTransaction] = useState(null);
 
-    const recipients = getAllUsers().filter(user =>
-        user.id !== currentUser?.id &&
-        (user.role === 'student' || user.role === 'merchant') &&
-        user.status === 'active'
-    );
+    const [loading, setLoading] = useState(false);
 
-    const filteredRecipients = recipients.filter(user =>
-        user.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        user.id.toLowerCase().includes(searchQuery.toLowerCase())
-    );
+    const query = useDebounced(searchQuery.trim());
+    const search = useApi(query.length >= 2 ? withQuery('/transactions/recipients', { q: query }) : null);
+    const recipients = query.length >= 2 ? search.data?.recipients || [] : [];
+
+    // Fetched again at the confirm step, since the fee depends on how many sends came before
+    const summaryQuery = useApi(step === 3 ? '/wallet/summary' : null);
+    const fee = summaryQuery.data?.summary.nextTransferFee;
+    const total = parseFloat(amount) + (fee || 0);
 
     const handleSelectRecipient = (user) => {
         setRecipient(user);
@@ -50,12 +51,7 @@ const SendMoney = () => {
     };
 
     const handleAmountContinue = () => {
-        const validation = validateAmount(
-            parseFloat(amount),
-            currentUser?.walletBalance || 0,
-            currentUser?.dailyLimit,
-            currentUser?.dailySpent || 0
-        );
+        const validation = validateAmount(amount, currentUser?.walletBalance || 0);
 
         if (!validation.valid) {
             setError(validation.error);
@@ -67,13 +63,22 @@ const SendMoney = () => {
 
     const handleSend = async () => {
         setError('');
-        const result = await sendMoney(recipient.id, parseFloat(amount), description);
-
-        if (result.success) {
+        setLoading(true);
+        try {
+            const result = await api.post('/transactions/send', {
+                receiverStudentId: recipient.studentId,
+                amount: parseFloat(amount),
+                description: description.trim() || undefined
+            });
             setTransaction(result.transaction);
             setStep(4);
-        } else {
-            setError(result.error);
+            refreshUser().catch(() => { });
+        } catch (error) {
+            setError(error.status === 0
+                ? 'We lost the connection and cannot tell whether this went through. Check your history before trying again.'
+                : error.message);
+        } finally {
+            setLoading(false);
         }
     };
 
@@ -133,10 +138,10 @@ const SendMoney = () => {
 
                     <Card>
                         <CardContent className="p-0 divide-y max-h-80 sm:max-h-96 overflow-y-auto">
-                            {filteredRecipients.length > 0 ? (
-                                filteredRecipients.slice(0, 8).map((user) => (
+                            {recipients.length > 0 ? (
+                                recipients.map((user) => (
                                     <button
-                                        key={user.id}
+                                        key={user.studentId}
                                         onClick={() => handleSelectRecipient(user)}
                                         className="w-full p-3 sm:p-4 flex items-center gap-3 sm:gap-4 hover:bg-muted/50 transition-colors text-left"
                                     >
@@ -147,7 +152,7 @@ const SendMoney = () => {
                                         </Avatar>
                                         <div className="flex-1 min-w-0">
                                             <p className="font-medium text-sm sm:text-base truncate">{user.name}</p>
-                                            <p className="text-xs sm:text-sm text-muted-foreground">{user.id}</p>
+                                            <p className="text-xs sm:text-sm text-muted-foreground">{user.studentId}</p>
                                         </div>
                                         <Badge variant="secondary" className="text-xs capitalize">{user.role}</Badge>
                                     </button>
@@ -155,7 +160,11 @@ const SendMoney = () => {
                             ) : (
                                 <div className="p-8 text-center">
                                     <User className="h-8 w-8 text-muted-foreground mx-auto mb-2" />
-                                    <p className="text-muted-foreground text-sm">No users found</p>
+                                    <p className="text-muted-foreground text-sm">
+                                        {query.length < 2 ? 'Type a name or ID to find someone'
+                                            : search.loading ? 'Searching...'
+                                                : search.error?.message || 'No users found'}
+                                    </p>
                                 </div>
                             )}
                         </CardContent>
@@ -175,7 +184,7 @@ const SendMoney = () => {
                             </Avatar>
                             <div>
                                 <p className="font-medium text-sm sm:text-base">{recipient.name}</p>
-                                <p className="text-xs sm:text-sm text-muted-foreground">{recipient.id}</p>
+                                <p className="text-xs sm:text-sm text-muted-foreground">{recipient.studentId}</p>
                             </div>
                         </CardContent>
                     </Card>
@@ -217,6 +226,7 @@ const SendMoney = () => {
                             value={description}
                             onChange={(e) => setDescription(e.target.value)}
                             placeholder="What's this for?"
+                            maxLength={255}
                         />
                     </div>
 
@@ -257,17 +267,19 @@ const SendMoney = () => {
                             )}
                             <div className="flex justify-between text-sm sm:text-base">
                                 <span className="text-muted-foreground">Fee</span>
-                                <span className="text-green-600 font-medium">FREE</span>
+                                {fee === undefined
+                                    ? <span className="text-muted-foreground">{summaryQuery.error ? 'Unavailable' : '...'}</span>
+                                    : <span className={fee ? 'font-medium' : 'text-green-600 font-medium'}>{fee ? formatCurrency(fee) : 'FREE'}</span>}
                             </div>
                             <Separator />
                             <div className="flex justify-between text-base sm:text-lg">
                                 <span className="font-medium">Total</span>
-                                <span className="font-bold">{formatCurrency(parseFloat(amount))}</span>
+                                <span className="font-bold">{formatCurrency(total)}</span>
                             </div>
                         </CardContent>
                     </Card>
 
-                    <Button onClick={handleSend} disabled={loading} className="w-full h-11 sm:h-12">
+                    <Button onClick={handleSend} disabled={loading || fee === undefined} className="w-full h-11 sm:h-12">
                         {loading ? (
                             <>
                                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />

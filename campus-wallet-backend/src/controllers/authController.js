@@ -1,73 +1,73 @@
 const jwt = require('jsonwebtoken');
-const { User, Wallet, Merchant } = require('../models');
+const { User, Wallet, Merchant, Setting } = require('../models');
+const sequelize = require('../config/database');
+const AppError = require('../utils/AppError');
 const { sanitizeUser } = require('../utils/helpers');
+
+const signToken = (user) => jwt.sign({ id: user.id }, process.env.JWT_SECRET, {
+    expiresIn: process.env.JWT_EXPIRE || '1d'
+});
 
 /**
  * @route   POST /api/auth/register
  * @desc    Register a new user
  * @access  Public
  */
-exports.register = async (req, res) => {
+exports.register = async (req, res, next) => {
     try {
-        const { studentId, name, email, phone, pin, role } = req.body;
+        const { name, email, phone, pin, role = 'student' } = req.body;
+        const studentId = req.body.studentId.toUpperCase();
 
         // Check if user exists
         const existingUser = await User.findOne({ where: { studentId } });
-        if (existingUser) {
-            return res.status(400).json({
-                success: false,
-                message: 'User with this ID already exists'
-            });
-        }
+        if (existingUser) throw new AppError(400, 'User with this ID already exists');
 
         const existingEmail = await User.findOne({ where: { email } });
-        if (existingEmail) {
-            return res.status(400).json({
-                success: false,
-                message: 'Email already registered'
-            });
-        }
+        if (existingEmail) throw new AppError(400, 'Email already registered');
 
-        // Create user
-        const user = await User.create({
-            studentId: studentId.toUpperCase(),
-            name,
-            email,
-            phone,
-            pin,
-            role: role || 'student'
-        });
+        const settings = await Setting.current();
 
-        // Create wallet with 0 balance
-        await Wallet.create({ userId: user.id, balance: 0 });
+        // Merchants can charge students, so they stay suspended until an admin activates them
+        const needsApproval = role === 'merchant';
 
-        // If merchant, create merchant profile
-        if (role === 'merchant' && req.body.businessName) {
-            await Merchant.create({
-                userId: user.id,
-                businessName: req.body.businessName,
-                businessType: req.body.businessType,
-                location: req.body.location
-            });
-        }
+        // User, wallet and merchant profile are created together or not at all
+        const user = await sequelize.transaction(async (t) => {
+            const created = await User.create({
+                studentId,
+                name,
+                email,
+                phone,
+                pin,
+                role,
+                dailyLimit: settings.defaultDailyLimit,
+                status: needsApproval ? 'suspended' : 'active'
+            }, { transaction: t });
 
-        // Generate JWT
-        const token = jwt.sign({ id: user.id }, process.env.JWT_SECRET, {
-            expiresIn: process.env.JWT_EXPIRE
+            await Wallet.create({ userId: created.id, balance: 0 }, { transaction: t });
+
+            if (role === 'merchant') {
+                await Merchant.create({
+                    userId: created.id,
+                    businessName: req.body.businessName,
+                    businessType: req.body.businessType,
+                    location: req.body.location,
+                    commissionRate: settings.merchantCommission
+                }, { transaction: t });
+            }
+
+            return created;
         });
 
         res.status(201).json({
             success: true,
-            message: 'Registration successful',
-            token,
+            message: needsApproval
+                ? 'Registration received. An administrator must activate this merchant account.'
+                : 'Registration successful',
+            ...(!needsApproval && { token: signToken(user) }),
             user: sanitizeUser(user)
         });
     } catch (error) {
-        console.error('Register error:', error);
-        res.status(500).json({
-            success: false,
-            message: error.message
-        });
+        next(error);
     }
 };
 
@@ -76,7 +76,7 @@ exports.register = async (req, res) => {
  * @desc    Login user
  * @access  Public
  */
-exports.login = async (req, res) => {
+exports.login = async (req, res, next) => {
     try {
         const { studentId, pin } = req.body;
 
@@ -123,9 +123,7 @@ exports.login = async (req, res) => {
         }
 
         // Generate token
-        const token = jwt.sign({ id: user.id }, process.env.JWT_SECRET, {
-            expiresIn: process.env.JWT_EXPIRE
-        });
+        const token = signToken(user);
 
         res.json({
             success: true,
@@ -142,11 +140,7 @@ exports.login = async (req, res) => {
             }
         });
     } catch (error) {
-        console.error('Login error:', error);
-        res.status(500).json({
-            success: false,
-            message: error.message
-        });
+        next(error);
     }
 };
 
@@ -155,7 +149,7 @@ exports.login = async (req, res) => {
  * @desc    Get current user
  * @access  Private
  */
-exports.getMe = async (req, res) => {
+exports.getMe = async (req, res, next) => {
     try {
         const wallet = await Wallet.findOne({ where: { userId: req.user.id } });
 
@@ -177,10 +171,7 @@ exports.getMe = async (req, res) => {
             }
         });
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: error.message
-        });
+        next(error);
     }
 };
 
@@ -189,14 +180,15 @@ exports.getMe = async (req, res) => {
  * @desc    Change user PIN
  * @access  Private
  */
-exports.changePin = async (req, res) => {
+exports.changePin = async (req, res, next) => {
     try {
         const { currentPin, newPin } = req.body;
 
         // Verify current PIN
         const isMatch = await req.user.comparePin(currentPin);
         if (!isMatch) {
-            return res.status(401).json({
+            // 400, not 401: the session itself is still valid
+            return res.status(400).json({
                 success: false,
                 message: 'Current PIN is incorrect'
             });
@@ -211,9 +203,6 @@ exports.changePin = async (req, res) => {
             message: 'PIN changed successfully'
         });
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: error.message
-        });
+        next(error);
     }
 };
