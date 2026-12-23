@@ -18,13 +18,18 @@ RUN npm run build
 # Production stage
 FROM nginx:alpine
 
+RUN apk add --no-cache openssl
+
 # Copy built assets
 COPY --from=builder /app/dist /usr/share/nginx/html
 
 # Copy nginx configuration
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 
-# Expose port
-EXPOSE 80
+# The nginx image runs these scripts before it starts
+COPY docker/40-certificates.sh /docker-entrypoint.d/
+RUN chmod +x /docker-entrypoint.d/40-certificates.sh
+
+EXPOSE 80 443
 
 CMD ["nginx", "-g", "daemon off;"]

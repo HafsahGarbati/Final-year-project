@@ -67,6 +67,27 @@ JWT_SECRET=your_super_secure_jwt_secret_key
 MIN_TRANSACTION_AMOUNT=100
 MAX_TRANSACTION_AMOUNT=50000
 Deploy using Docker Compose: Bashdocker-compose up --build
-This orchestrates three localized containers: React Frontend at http://localhost:3000Node.js Express Server at http://localhost:5000PostgreSQL Relational DB bound to port 5432🧪 Testing SuiteAutomated unit, integration, and performance benchmarks are integrated into the repository workflows.Unit & Integration Tests: Validate password hashing, transaction algorithms, and role restriction middleware.Bashcd backend
+This orchestrates three localized containers: React Frontend at https://localhost:3443 (http://localhost:3000 redirects there), Node.js Express Server at http://localhost:5000 and PostgreSQL on port 5432, both reachable from the host machine only🧪 Testing SuiteAutomated unit, integration, and performance benchmarks are integrated into the repository workflows.Unit & Integration Tests: Validate password hashing, transaction algorithms, and role restriction middleware.Bashcd backend
 npm run test
 Performance Metrics under Load (Stress Testing): Concurrency Limits: Supports 1000+ simultaneous transaction threads without server crashes or data corruption.Database Synchronization: Under simulated LAN environments, database operations commit in under 1.6 seconds.
+
+## HTTPS on the campus network
+
+The frontend container creates its own HTTPS certificate on first start, with no internet needed. PINs and tokens
+never cross the network unencrypted.
+
+1. Put the server's network address in `.env`, for example `HTTPS_HOSTS=192.168.1.100`, and run `docker compose up -d`.
+   Private IP addresses and `.local` names work. `localhost` is always included.
+2. Open `https://192.168.1.100:3443`. Browsers show a warning until the device trusts the BUK Pay certificate authority.
+3. To remove the warning, copy the authority's certificate out and install it on the device as a trusted root:
+   `docker compose cp frontend:/etc/nginx/certs/ca.crt buk-pay-ca.crt`
+
+Install it only on devices you manage, and never share `ca.key`. The authority can only vouch for private addresses,
+`localhost` and `.local` names, never for public websites. For a campus-wide rollout, use a certificate and hostname
+issued by the university's ICT department instead.
+
+## Fees
+
+Transfer fees (paid by the sender) and merchant commission are credited to the platform fee account in the same
+database transaction as the payment. Its balance always equals the total of all fees, and appears as **Fees** on the
+admin dashboard. Fees deducted before the account existed are added the first time the backend starts.

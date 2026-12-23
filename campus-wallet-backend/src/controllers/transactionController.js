@@ -1,4 +1,4 @@
-const { Transaction, User } = require('../models');
+const { Transaction, User, PlatformAccount } = require('../models');
 const sequelize = require('../config/database');
 const { Op } = require('sequelize');
 const AppError = require('../utils/AppError');
@@ -52,6 +52,7 @@ exports.sendMoney = async (req, res, next) => {
             receiverWallet.balance = roundMoney(parseFloat(receiverWallet.balance) + amount);
             await senderWallet.save({ transaction: t });
             await receiverWallet.save({ transaction: t });
+            await PlatformAccount.credit(fee, t);
 
             const isPayment = receiver.role === 'merchant';
             const created = await Transaction.create({

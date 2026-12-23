@@ -214,6 +214,10 @@ const TransactionMonitor = () => {
                                     <span className="font-medium text-gray-800 capitalize">{selectedTransaction.type}</span>
                                 </div>
                                 <div className="flex justify-between">
+                                    <span className="text-gray-500">Fee</span>
+                                    <span className="font-medium text-gray-800">{formatCurrency(selectedTransaction.fee)}</span>
+                                </div>
+                                <div className="flex justify-between">
                                     <span className="text-gray-500">From</span>
                                     <span className="font-medium text-gray-800">{selectedTransaction.senderName}</span>
                                 </div>

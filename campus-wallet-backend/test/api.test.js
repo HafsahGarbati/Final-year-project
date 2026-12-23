@@ -22,7 +22,7 @@ const assert = require('node:assert/strict');
 const jwt = require('jsonwebtoken');
 const app = require('../src/app');
 const sequelize = require('../src/config/database');
-const { User, Wallet, Merchant, Transaction } = require('../src/models');
+const { User, Wallet, Merchant, Transaction, PlatformAccount } = require('../src/models');
 
 let server, base, alice, bob, shop, admin;
 
@@ -145,6 +145,7 @@ test('opposite concurrent transfers do not deadlock, and money is conserved', as
     const fees = Number(await Transaction.sum('fee'));
     assert.equal(fees, 2 * 15 * 5); // 5 free sends each, then ₦5
     assert.equal(await balance(alice) + await balance(bob), 20000 - fees);
+    assert.equal(await PlatformAccount.currentBalance(), fees); // no fee lost under concurrency
 });
 
 test('concurrent sends cannot double-spend', async () => {
@@ -295,4 +296,26 @@ test('admin deposits need a reason and keep an audit trail', async () => {
     await Wallet.update({ status: 'frozen' }, { where: { userId: alice.id } });
     assert.equal((await add(alice.id, { amount: 500, reason: 'Cash' })).status, 403);
     assert.equal(await balance(alice), before + 500);
+});
+
+test('fees go to the platform account, so no money leaves the system', async () => {
+    const stats = async () => (await call('GET', '/api/admin/stats', { as: admin })).stats;
+    assert.equal((await stats()).systemBalance, 20000);
+
+    assert.equal((await charge('ALICE', 1000)).status, 200); // 1.5% = 15
+    for (let i = 0; i < 6; i++) assert.equal((await send(bob, 'ALICE', 100)).status, 200); // the 6th costs 5
+    assert.equal((await stats()).feesCollected, 20);
+    assert.equal((await stats()).systemBalance, 20000);
+
+    // A rejected payment credits nothing
+    assert.equal((await charge('ALICE', 45000)).status, 400);
+    assert.equal((await stats()).feesCollected, 20);
+});
+
+test('opening the platform account recovers fees deducted before it existed, once', async () => {
+    await charge('ALICE', 1000);
+    await PlatformAccount.destroy({ where: {} });
+    await PlatformAccount.open();
+    await PlatformAccount.open();
+    assert.equal(await PlatformAccount.currentBalance(), 15);
 });
