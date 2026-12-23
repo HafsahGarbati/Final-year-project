@@ -31,7 +31,8 @@ const UserManagement = () => {
     const [saving, setSaving] = useState(false);
     const [showDetailsModal, setShowDetailsModal] = useState(false);
     const [showAddFundsModal, setShowAddFundsModal] = useState(false);
-    const [fundsAmount, setFundsAmount] = useState('');
+    const emptyDeposit = { amount: '', reason: 'Cash deposit', receiptNumber: '' };
+    const [deposit, setDeposit] = useState(emptyDeposit);
     const [currentPage, setCurrentPage] = useState(1);
     const itemsPerPage = 10;
 
@@ -80,15 +81,16 @@ const UserManagement = () => {
         );
     };
 
-    const handleAddFunds = async () => {
-        const amount = parseFloat(fundsAmount);
+    const handleAddFunds = async (e) => {
+        e.preventDefault();
+        const amount = parseFloat(deposit.amount);
         const saved = await save(
-            () => api.post(`/admin/users/${selectedUser.id}/add-funds`, { amount }),
+            () => api.post(`/admin/users/${selectedUser.id}/add-funds`, { ...deposit, amount }),
             `Added ${formatCurrency(amount)} to ${selectedUser.name}`
         );
         if (saved) {
             setShowAddFundsModal(false);
-            setFundsAmount('');
+            setDeposit(emptyDeposit);
         }
     };
 
@@ -386,37 +388,59 @@ const UserManagement = () => {
                     isOpen={showAddFundsModal}
                     onClose={() => {
                         setShowAddFundsModal(false);
-                        setFundsAmount('');
+                        setDeposit(emptyDeposit);
                     }}
                     title="Add Funds"
                     size="small"
                 >
                     {selectedUser && (
-                        <div className="space-y-4">
+                        <form onSubmit={handleAddFunds} className="space-y-4">
                             <p className="text-gray-600">
-                                Add funds to <strong>{selectedUser.name}</strong>'s wallet
+                                Record a deposit to <strong>{selectedUser.name}</strong>'s wallet
                             </p>
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-2">Amount</label>
+                                <label htmlFor="deposit-amount" className="block text-sm font-medium text-gray-700 mb-2">Amount</label>
                                 <div className="relative">
                                     <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400">₦</span>
                                     <input
+                                        id="deposit-amount"
                                         type="number"
-                                        value={fundsAmount}
-                                        onChange={(e) => setFundsAmount(e.target.value)}
+                                        step="0.01"
+                                        value={deposit.amount}
+                                        onChange={(e) => setDeposit({ ...deposit, amount: e.target.value })}
                                         placeholder="Enter amount"
                                         className="input-field pl-10"
                                     />
                                 </div>
                             </div>
+                            <div>
+                                <label htmlFor="deposit-reason" className="block text-sm font-medium text-gray-700 mb-2">Reason</label>
+                                <input
+                                    id="deposit-reason"
+                                    value={deposit.reason}
+                                    onChange={(e) => setDeposit({ ...deposit, reason: e.target.value })}
+                                    maxLength={255}
+                                    className="input-field"
+                                />
+                            </div>
+                            <div>
+                                <label htmlFor="deposit-receipt" className="block text-sm font-medium text-gray-700 mb-2">Receipt number (optional)</label>
+                                <input
+                                    id="deposit-receipt"
+                                    value={deposit.receiptNumber}
+                                    onChange={(e) => setDeposit({ ...deposit, receiptNumber: e.target.value })}
+                                    maxLength={50}
+                                    className="input-field"
+                                />
+                            </div>
                             <button
-                                onClick={handleAddFunds}
-                                disabled={saving || !fundsAmount || parseFloat(fundsAmount) <= 0}
+                                type="submit"
+                                disabled={saving || !(parseFloat(deposit.amount) > 0) || !deposit.reason.trim()}
                                 className="w-full btn-primary disabled:opacity-50"
                             >
                                 Add Funds
                             </button>
-                        </div>
+                        </form>
                     )}
                 </Modal>
             </div>

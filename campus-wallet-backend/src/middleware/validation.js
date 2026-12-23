@@ -1,5 +1,5 @@
 const { body, param, query, validationResult } = require('express-validator');
-const { MAX_WALLET_BALANCE, MAX_LOAD_AMOUNT } = require('../config/constants');
+const { MAX_WALLET_BALANCE, MIN_LOAD_AMOUNT, MAX_LOAD_AMOUNT } = require('../config/constants');
 
 // Handle validation errors
 exports.validate = (req, res, next) => {
@@ -80,12 +80,14 @@ exports.processPaymentRules = [
 
 // Load funds validation rules
 exports.loadFundsRules = [
-    amountRule(100, MAX_LOAD_AMOUNT)
+    amountRule(MIN_LOAD_AMOUNT, MAX_LOAD_AMOUNT)
 ];
 
 exports.addFundsRules = [
-    amountRule(1, MAX_LOAD_AMOUNT),
-    optionalText('reason', 255)
+    amountRule(MIN_LOAD_AMOUNT, MAX_LOAD_AMOUNT),
+    body('reason').isString().trim().notEmpty().withMessage('A reason for the deposit is required')
+        .isLength({ max: 255 }).withMessage('Reason is too long'),
+    optionalText('receiptNumber', 50)
 ];
 
 exports.userStatusRules = [

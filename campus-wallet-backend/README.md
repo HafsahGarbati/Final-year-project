@@ -90,7 +90,7 @@ npm test
 - `GET /api/admin/users` - List all users
 - `GET /api/admin/users/:id` - Get user details
 - `PUT /api/admin/users/:id/status` - Update user status
-- `POST /api/admin/users/:id/add-funds` - Add funds
+- `POST /api/admin/users/:id/add-funds` - Record a cash deposit (needs `amount` and `reason`; `receiptNumber` is optional)
 - `GET /api/admin/transactions` - All transactions
 - `GET /api/admin/stats` - System statistics
 - `GET /api/admin/settings` - Get system settings

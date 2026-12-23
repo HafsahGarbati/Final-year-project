@@ -7,8 +7,8 @@ the [backend API](../campus-wallet-backend/README.md).
 
 | Role | ID | PIN | Description |
 |------|-----|------|-------------|
-| Student | STU001 | 1234 | John Doe (₦25,000) |
-| Student | STU002 | 1234 | Sarah Johnson (₦15,500) |
+| Student | STU001 | 1234 | Amatullah Isah (₦25,000) |
+| Student | STU002 | 1234 | Chidinma Okonkwo (₦15,500) |
 | Merchant | MER001 | 1234 | Campus Cafeteria |
 | Merchant | MER002 | 1234 | Campus Bookstore |
 | Admin | ADM001 | 1234 | System Administrator |

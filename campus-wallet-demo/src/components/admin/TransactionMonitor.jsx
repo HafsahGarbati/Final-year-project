@@ -225,6 +225,17 @@ const TransactionMonitor = () => {
                                     <span className="text-gray-500">Date</span>
                                     <span className="font-medium text-gray-800">{formatDate(selectedTransaction.timestamp)}</span>
                                 </div>
+                                {selectedTransaction.metadata?.adminName && [
+                                    ['Recorded by', `${selectedTransaction.metadata.adminName} (${selectedTransaction.metadata.adminStudentId})`],
+                                    ['Receipt number', selectedTransaction.metadata.receiptNumber || 'None'],
+                                    ['Balance before', formatCurrency(selectedTransaction.metadata.previousBalance)],
+                                    ['Balance after', formatCurrency(selectedTransaction.metadata.newBalance)]
+                                ].map(([label, value]) => (
+                                    <div key={label} className="flex justify-between">
+                                        <span className="text-gray-500">{label}</span>
+                                        <span className="font-medium text-gray-800">{value}</span>
+                                    </div>
+                                ))}
                             </div>
                         </div>
                     )}

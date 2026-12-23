@@ -229,6 +229,12 @@ const TransactionHistory = () => {
                                 <span className="text-muted-foreground">Date</span>
                                 <span>{formatDate(selectedTransaction.timestamp)}</span>
                             </div>
+                            {selectedTransaction.metadata?.receiptNumber && (
+                                <div className="flex justify-between">
+                                    <span className="text-muted-foreground">Receipt number</span>
+                                    <span>{selectedTransaction.metadata.receiptNumber}</span>
+                                </div>
+                            )}
                             {selectedTransaction.fee > 0 && selectedTransaction.metadata?.feePaidBy === 'sender' &&
                                 selectedTransaction.senderId === currentUser?.id && (
                                     <div className="flex justify-between">

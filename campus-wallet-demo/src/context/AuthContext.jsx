@@ -61,11 +61,26 @@ export const AuthProvider = ({ children }) => {
         }
     }, []);
 
+    // Students are signed in straight away. Merchants get only a message: an admin must activate them.
+    const register = useCallback(async (details) => {
+        try {
+            const { token, user, message } = await api.post('/auth/register', details);
+            if (token) {
+                setToken(token);
+                setCurrentUser(user);
+            }
+            return { success: true, signedIn: !!token, message };
+        } catch (error) {
+            return { success: false, error: error.message };
+        }
+    }, []);
+
     const value = {
         currentUser,
         loading,
         isAuthenticated: !!currentUser,
         login,
+        register,
         logout,
         refreshUser,
     };
