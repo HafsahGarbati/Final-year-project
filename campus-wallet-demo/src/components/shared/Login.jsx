@@ -10,7 +10,8 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 
 const Login = () => {
     const navigate = useNavigate();
-    const { login, loading } = useAuth();
+    const { login } = useAuth();
+    const [loading, setLoading] = useState(false);
 
     const [activeTab, setActiveTab] = useState('student');
     const [userId, setUserId] = useState('');
@@ -41,7 +42,9 @@ const Login = () => {
             return;
         }
 
-        const result = await login(userId, pin);
+        setLoading(true);
+        const result = await login(userId.trim(), pin);
+        setLoading(false);
 
         if (result.success) {
             const redirectPath = {

@@ -4,8 +4,8 @@ const sequelize = require('../config/database');
 const { MAX_WALLET_BALANCE } = require('../config/constants');
 const AppError = require('../utils/AppError');
 const { lockWallets } = require('../utils/walletLock');
-const { getSpentToday } = require('../utils/spending');
-const { generateTransactionRef, getTodayRange, roundMoney } = require('../utils/helpers');
+const { getSpentToday, countSpendsToday } = require('../utils/spending');
+const { generateTransactionRef, getTodayRange, calculateFee, roundMoney } = require('../utils/helpers');
 
 /**
  * @route   GET /api/wallet/balance
@@ -131,9 +131,11 @@ exports.getWalletSummary = async (req, res, next) => {
                 currency: wallet.currency,
                 dailyLimit: parseFloat(req.user.dailyLimit),
                 dailySpent: todaySpent,
-                dailyRemaining: parseFloat(req.user.dailyLimit) - todaySpent,
+                dailyRemaining: Math.max(0, roundMoney(parseFloat(req.user.dailyLimit) - todaySpent)),
                 monthSent: parseFloat(monthSent),
-                monthReceived: parseFloat(monthReceived)
+                monthReceived: parseFloat(monthReceived),
+                nextTransferFee: calculateFee(await countSpendsToday(req.user.id)),
+                selfTopUpEnabled: process.env.ALLOW_SELF_TOPUP === 'true'
             }
         });
     } catch (error) {

@@ -3,7 +3,7 @@ const sequelize = require('../config/database');
 const { Op } = require('sequelize');
 const AppError = require('../utils/AppError');
 const { lockWallets } = require('../utils/walletLock');
-const { assertWithinDailyLimit } = require('../utils/spending');
+const { assertAllowedAmount, assertWithinDailyLimit } = require('../utils/spending');
 const { generateTransactionRef, roundMoney } = require('../utils/helpers');
 
 /**
@@ -14,6 +14,8 @@ const { generateTransactionRef, roundMoney } = require('../utils/helpers');
 exports.processPayment = async (req, res, next) => {
     try {
         const { studentId, amount, description } = req.body;
+
+        await assertAllowedAmount(amount);
 
         // Find student
         const student = await User.findOne({
@@ -80,6 +82,26 @@ exports.processPayment = async (req, res, next) => {
 };
 
 /**
+ * @route   GET /api/merchants/students/:studentId
+ * @desc    Look up a student before charging them (never reveals their balance)
+ * @access  Private (Merchant only)
+ */
+exports.findStudent = async (req, res, next) => {
+    try {
+        const student = await User.findOne({
+            attributes: ['studentId', 'name', 'status'],
+            where: { studentId: req.params.studentId.toUpperCase(), role: 'student' }
+        });
+        if (!student) throw new AppError(404, 'Student not found');
+        if (student.status !== 'active') throw new AppError(400, 'Student account is not active');
+
+        res.json({ success: true, student: { studentId: student.studentId, name: student.name } });
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
  * @route   GET /api/merchants/sales
  * @desc    Get merchant sales data
  * @access  Private (Merchant only)
@@ -102,7 +124,8 @@ exports.getSales = async (req, res, next) => {
                 break;
             case 'month':
                 startDate = new Date();
-                startDate.setMonth(startDate.getMonth() - 1);
+                startDate.setDate(1);
+                startDate.setHours(0, 0, 0, 0);
                 break;
             default:
                 startDate = new Date();
@@ -116,6 +139,7 @@ exports.getSales = async (req, res, next) => {
                 status: 'completed',
                 createdAt: { [Op.between]: [startDate, endDate] }
             },
+            include: [{ model: User, as: 'sender', attributes: ['studentId'] }],
             order: [['createdAt', 'DESC']]
         });
 

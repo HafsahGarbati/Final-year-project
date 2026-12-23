@@ -5,7 +5,9 @@ const {
     updateUserStatus,
     addFundsToUser,
     getAllTransactions,
-    getSystemStats
+    getSystemStats,
+    getSettings,
+    updateSettings
 } = require('../controllers/adminController');
 const { protect, authorize } = require('../middleware/auth');
 const {
@@ -15,6 +17,8 @@ const {
     pageRules,
     transactionFilterRules,
     userFilterRules,
+    searchRules,
+    settingsRules,
     validate
 } = require('../middleware/validation');
 
@@ -31,9 +35,13 @@ router.put('/users/:id/status', idParamRules, userStatusRules, validate, updateU
 router.post('/users/:id/add-funds', idParamRules, addFundsRules, validate, addFundsToUser);
 
 // Transactions
-router.get('/transactions', pageRules, transactionFilterRules, validate, getAllTransactions);
+router.get('/transactions', pageRules, transactionFilterRules, searchRules, validate, getAllTransactions);
 
 // Statistics
 router.get('/stats', getSystemStats);
+
+// Settings
+router.get('/settings', getSettings);
+router.put('/settings', settingsRules, validate, updateSettings);
 
 module.exports = router;

@@ -13,14 +13,15 @@ import {
     EyeOff,
     Loader2
 } from 'lucide-react';
-import { useWallet } from '../../context/WalletContext';
+import { useApi } from '@/hooks/useApi';
+import { api } from '@/lib/api';
 import Modal from '../shared/Modal';
 import { formatCurrency, formatDate, getInitials } from '../../utils/helpers';
 
 const Profile = () => {
-    const { currentUser, changePin } = useAuth();
+    const { currentUser } = useAuth();
     const { showNotification } = useNotification();
-    const { getDailySpent } = useWallet();
+    const { data: wallet } = useApi('/wallet/summary');
 
     const [showPinModal, setShowPinModal] = useState(false);
     const [currentPin, setCurrentPin] = useState('');
@@ -44,17 +45,17 @@ const Profile = () => {
         }
 
         setLoading(true);
-        const result = await changePin(currentUser?.id, currentPin, newPin);
-        setLoading(false);
-
-        if (result.success) {
+        try {
+            await api.put('/auth/change-pin', { currentPin, newPin });
             showNotification('success', 'PIN changed successfully');
             setShowPinModal(false);
             setCurrentPin('');
             setNewPin('');
             setConfirmPin('');
-        } else {
-            setPinError(result.error);
+        } catch (error) {
+            setPinError(error.message);
+        } finally {
+            setLoading(false);
         }
     };
 
@@ -65,7 +66,7 @@ const Profile = () => {
                 { icon: User, label: 'Full Name', value: currentUser?.name },
                 { icon: Mail, label: 'Email', value: currentUser?.email },
                 { icon: Phone, label: 'Phone', value: currentUser?.phone },
-                { icon: CreditCard, label: 'Student ID', value: currentUser?.id },
+                { icon: CreditCard, label: 'Student ID', value: currentUser?.studentId },
             ]
         },
         {
@@ -75,7 +76,7 @@ const Profile = () => {
                     icon: CreditCard,
                     label: 'Daily Limit',
                     value: formatCurrency(currentUser?.dailyLimit || 50000),
-                    subtext: `Spent today: ${formatCurrency(getDailySpent())}`
+                    subtext: wallet && `Spent today: ${formatCurrency(wallet.summary.dailySpent)}`
                 },
             ]
         },

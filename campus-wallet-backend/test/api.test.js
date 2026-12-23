@@ -208,3 +208,49 @@ test('bad IDs and query values are 400s, not database errors', async () => {
     assert.equal((await call('GET', '/api/wallet/summary', { as: alice })).summary.dailyRemaining, 50000);
     assert.equal((await call('GET', '/api/merchants/stats', { as: shop })).status, 200);
 });
+
+test('recipient search and student lookup expose no private data', async () => {
+    const find = (q) => call('GET', `/api/transactions/recipients?q=${encodeURIComponent(q)}`, { as: alice });
+    assert.deepEqual((await find('bo')).recipients, [{ studentId: 'BOB', name: 'BOB', role: 'student' }]);
+    assert.deepEqual((await find('%%')).recipients, []); // no wildcard dump of every user
+    assert.deepEqual((await find('admin')).recipients, []);
+    assert.equal((await find('b')).status, 400);
+
+    const lookup = (id, as = shop) => call('GET', `/api/merchants/students/${id}`, { as });
+    assert.deepEqual((await lookup('alice')).student, { studentId: 'ALICE', name: 'ALICE' });
+    assert.equal((await lookup('SHOP')).status, 404);
+    assert.equal((await lookup('BOB', alice)).status, 403);
+});
+
+test('history filters, searches and totals', async () => {
+    await send(alice, 'BOB', 100);
+    await send(bob, 'ALICE', 30);
+    await call('POST', `/api/admin/users/${alice.id}/add-funds`, { as: admin, body: { amount: 500 } });
+    const history = (query) => call('GET', `/api/transactions/history?${query}`, { as: alice });
+    assert.deepEqual((await history('')).totals, { sent: 100, received: 530 });
+    assert.equal((await history('direction=sent')).transactions.length, 1);
+    assert.equal((await history('direction=received')).transactions.length, 2);
+    assert.equal((await history('search=admin%20credit')).transactions.length, 1);
+
+    const all = await call('GET', '/api/admin/transactions?search=bob', { as: admin });
+    assert.equal(all.transactions.length, 2);
+    assert.deepEqual(all.summary, { volume: 130, completed: 2, pending: 0, failed: 0 });
+});
+
+test('admin settings are saved and enforced', async () => {
+    const put = (body, as = admin) => call('PUT', '/api/admin/settings', { as, body });
+    assert.equal((await send(alice, 'BOB', 5)).status, 400); // default minimum is 10
+    assert.equal((await put({ minTransaction: 500 }, alice)).status, 403);
+    assert.equal((await put({ minTransaction: 60000 })).status, 400); // above the maximum
+    assert.equal((await put({ minTransaction: 500, defaultDailyLimit: 2000, id: 7 })).status, 200);
+    assert.equal((await call('GET', '/api/admin/settings', { as: admin })).settings.minTransaction, 500);
+    assert.equal((await send(alice, 'BOB', 499)).status, 400);
+    assert.equal((await charge('ALICE', 499)).status, 400);
+    assert.equal((await send(alice, 'BOB', 500)).status, 200);
+    assert.equal(Number((await signup()).user.dailyLimit), 2000);
+});
+
+test('a wrong current PIN does not look like an expired session', async () => {
+    const res = await call('PUT', '/api/auth/change-pin', { as: bob, body: { currentPin: '0000', newPin: '5678' } });
+    assert.equal(res.status, 400);
+});

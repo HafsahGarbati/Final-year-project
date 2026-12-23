@@ -1,7 +1,6 @@
-import { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
-import { initialUsers, findUserById, authenticateUser as authUser } from '../data/mockData';
-import { loadUsers, saveUsers, loadCurrentUser, saveCurrentUser, clearCurrentUser } from '../utils/localStorage';
-import { roundMoney } from '../utils/helpers';
+import { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { api, getToken, setToken, clearToken, setSessionExpiredHandler } from '@/lib/api';
+import { useNotification } from './NotificationContext';
 
 const AuthContext = createContext(null);
 
@@ -14,129 +13,61 @@ export const useAuth = () => {
 };
 
 export const AuthProvider = ({ children }) => {
-    const [users, setUsers] = useState(() => loadUsers(initialUsers));
-    // Only the ID is session state. The user itself always comes from `users`,
-    // so a balance can never differ between the two.
-    const [currentUserId, setCurrentUserId] = useState(() => loadCurrentUser()?.id ?? null);
-    const [loading, setLoading] = useState(false);
-    const [error, setError] = useState(null);
+    const [currentUser, setCurrentUser] = useState(null);
+    const [loading, setLoading] = useState(() => !!getToken());
+    const { showNotification } = useNotification();
 
-    const currentUser = useMemo(() => {
-        const user = currentUserId ? findUserById(users, currentUserId) : null;
-        return user?.status === 'active' ? user : null;
-    }, [users, currentUserId]);
+    const logout = useCallback(() => {
+        clearToken();
+        setCurrentUser(null);
+    }, []);
 
     useEffect(() => {
-        saveUsers(users);
-    }, [users]);
+        setSessionExpiredHandler(() => {
+            logout();
+            showNotification('warning', 'Your session has expired. Please sign in again.');
+        });
+    }, [logout, showNotification]);
 
-    // Login function
-    const login = useCallback(async (id, pin) => {
-        setError(null);
-        setLoading(true);
+    // Reload the signed-in user, including their balance
+    const refreshUser = useCallback(() => {
+        const token = getToken();
+        if (!token) return Promise.resolve();
+        return api.get('/auth/me').then(({ user }) => {
+            // Skip a reply that arrives after signing out or switching account
+            if (getToken() === token) setCurrentUser(user);
+        });
+    }, []);
 
-        // Simulate network delay
-        await new Promise(resolve => setTimeout(resolve, 800));
+    // Resume an existing session
+    useEffect(() => {
+        if (!getToken()) return;
+        refreshUser()
+            .catch(error => {
+                if (error.status === 403) logout(); // suspended or closed
+                if (error.status !== 401) showNotification('error', error.message);
+            })
+            .finally(() => setLoading(false));
+    }, [refreshUser, logout, showNotification]);
 
-        const result = authUser(users, id.toUpperCase(), pin);
-
-        if (result.success) {
-            // Update last login time
-            const updatedUser = {
-                ...result.user,
-                lastLogin: new Date().toISOString()
-            };
-
-            setUsers(prev => prev.map(u =>
-                u.id === updatedUser.id ? { ...u, lastLogin: updatedUser.lastLogin } : u
-            ));
-            setCurrentUserId(updatedUser.id);
-            saveCurrentUser({ id: updatedUser.id });
-            setLoading(false);
-            return { success: true, user: updatedUser };
-        } else {
-            setError(result.error);
-            setLoading(false);
-            return { success: false, error: result.error };
+    const login = useCallback(async (studentId, pin) => {
+        try {
+            const { token, user } = await api.post('/auth/login', { studentId, pin });
+            setToken(token);
+            setCurrentUser(user);
+            return { success: true, user };
+        } catch (error) {
+            return { success: false, error: error.message };
         }
-    }, [users]);
-
-    // Logout function
-    const logout = useCallback(() => {
-        setCurrentUserId(null);
-        clearCurrentUser();
-        setError(null);
-    }, []);
-
-    // Update user data
-    const updateUser = useCallback((userId, updates) => {
-        setUsers(prev => prev.map(u =>
-            u.id === userId ? { ...u, ...updates } : u
-        ));
-    }, []);
-
-    // Apply balance changes to several users in one step: { [userId]: delta }
-    const adjustBalances = useCallback((deltas) => {
-        setUsers(prev => prev.map(u =>
-            u.id in deltas
-                ? { ...u, walletBalance: roundMoney((u.walletBalance || 0) + deltas[u.id]) }
-                : u
-        ));
-    }, []);
-
-    // Change PIN
-    const changePin = useCallback(async (userId, currentPin, newPin) => {
-        const user = findUserById(users, userId);
-        if (!user) return { success: false, error: 'User not found' };
-        if (user.pin !== currentPin) return { success: false, error: 'Current PIN is incorrect' };
-        if (newPin.length !== 4 || !/^\d+$/.test(newPin)) {
-            return { success: false, error: 'PIN must be 4 digits' };
-        }
-
-        updateUser(userId, { pin: newPin });
-        return { success: true };
-    }, [users, updateUser]);
-
-    // Get user by ID
-    const getUserById = useCallback((id) => {
-        return findUserById(users, id);
-    }, [users]);
-
-    // Get all users (for admin)
-    const getAllUsers = useCallback(() => {
-        return users;
-    }, [users]);
-
-    // Toggle user status (for admin)
-    const toggleUserStatus = useCallback((userId) => {
-        const user = findUserById(users, userId);
-        if (!user) return { success: false, error: 'User not found' };
-
-        const newStatus = user.status === 'active' ? 'suspended' : 'active';
-        updateUser(userId, { status: newStatus });
-        return { success: true, status: newStatus };
-    }, [users, updateUser]);
-
-    // Reset data to initial state
-    const resetData = useCallback(() => {
-        setUsers(initialUsers);
     }, []);
 
     const value = {
         currentUser,
-        users,
         loading,
-        error,
         isAuthenticated: !!currentUser,
         login,
         logout,
-        updateUser,
-        changePin,
-        getUserById,
-        getAllUsers,
-        toggleUserStatus,
-        adjustBalances,
-        resetData,
+        refreshUser,
     };
 
     return (

@@ -1,9 +1,10 @@
-const { User, Wallet, Transaction, Merchant } = require('../models');
+const { User, Wallet, Transaction, Merchant, Setting } = require('../models');
 const { Op } = require('sequelize');
 const sequelize = require('../config/database');
 const AppError = require('../utils/AppError');
 const { lockWallets } = require('../utils/walletLock');
-const { generateTransactionRef, roundMoney } = require('../utils/helpers');
+const { containsPattern, generateTransactionRef, roundMoney } = require('../utils/helpers');
+const { matchesSearch } = require('./transactionController');
 const { MAX_WALLET_BALANCE } = require('../config/constants');
 
 /**
@@ -20,10 +21,11 @@ exports.getAllUsers = async (req, res, next) => {
         if (role) where.role = role;
         if (status) where.status = status;
         if (search) {
+            const pattern = { [Op.iLike]: containsPattern(search) };
             where[Op.or] = [
-                { name: { [Op.iLike]: `%${search}%` } },
-                { studentId: { [Op.iLike]: `%${search}%` } },
-                { email: { [Op.iLike]: `%${search}%` } }
+                { name: pattern },
+                { studentId: pattern },
+                { email: pattern }
             ];
         }
 
@@ -192,12 +194,17 @@ exports.addFundsToUser = async (req, res, next) => {
  */
 exports.getAllTransactions = async (req, res, next) => {
     try {
-        const { type, status, page = 1, limit = 20 } = req.query;
+        const { type, status, search, page = 1, limit = 20 } = req.query;
         const offset = (parseInt(page) - 1) * parseInt(limit);
 
         const where = {};
         if (type) where.type = type;
         if (status) where.status = status;
+
+        if (search) Object.assign(where, matchesSearch(search));
+
+        const countWithStatus = (value) =>
+            Transaction.count({ where: { [Op.and]: [where, { status: value }] } });
 
         const { rows: transactions, count } = await Transaction.findAndCountAll({
             where,
@@ -209,6 +216,12 @@ exports.getAllTransactions = async (req, res, next) => {
         res.json({
             success: true,
             transactions,
+            summary: {
+                volume: Number(await Transaction.sum('amount', { where: { [Op.and]: [where, { status: 'completed' }] } })) || 0,
+                completed: await countWithStatus('completed'),
+                pending: await countWithStatus('pending'),
+                failed: await countWithStatus('failed')
+            },
             pagination: {
                 currentPage: parseInt(page),
                 totalPages: Math.ceil(count / parseInt(limit)),
@@ -267,6 +280,39 @@ exports.getSystemStats = async (req, res, next) => {
                 systemBalance: parseFloat(totalSystemBalance)
             }
         });
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * @route   GET /api/admin/settings
+ * @desc    Get system settings
+ * @access  Private (Admin only)
+ */
+exports.getSettings = async (req, res, next) => {
+    try {
+        res.json({ success: true, settings: (await Setting.current()).toPublic() });
+    } catch (error) {
+        next(error);
+    }
+};
+
+/**
+ * @route   PUT /api/admin/settings
+ * @desc    Change one or more system settings
+ * @access  Private (Admin only)
+ */
+exports.updateSettings = async (req, res, next) => {
+    try {
+        const settings = await Setting.current();
+        settings.set(req.body, { fields: Object.keys(settings.toPublic()) });
+        if (settings.minTransaction > settings.maxTransaction) {
+            throw new AppError(400, 'The minimum transaction cannot be above the maximum');
+        }
+        await settings.save();
+
+        res.json({ success: true, settings: settings.toPublic() });
     } catch (error) {
         next(error);
     }

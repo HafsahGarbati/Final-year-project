@@ -1,6 +1,9 @@
-import { useState, useMemo } from 'react';
+import { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { useWallet } from '../../context/WalletContext';
+import { useApi } from '@/hooks/useApi';
+import { useDebounced } from '@/hooks/useDebounced';
+import { toTransaction, withQuery } from '@/lib/api';
+import LoadState from '../shared/LoadState';
 import {
     Search,
     ArrowUpRight,
@@ -20,7 +23,6 @@ import { formatCurrency, formatDate, getRelativeTime } from '../../utils/helpers
 
 const TransactionHistory = () => {
     const { currentUser } = useAuth();
-    const { getTransactionHistory } = useWallet();
 
     const [searchQuery, setSearchQuery] = useState('');
     const [filterType, setFilterType] = useState('all');
@@ -28,40 +30,17 @@ const TransactionHistory = () => {
     const [currentPage, setCurrentPage] = useState(1);
     const itemsPerPage = 10;
 
-    const allTransactions = getTransactionHistory(currentUser?.id, 100);
+    const search = useDebounced(searchQuery.trim());
+    const query = useApi(withQuery('/transactions/history', {
+        page: currentPage,
+        limit: itemsPerPage,
+        direction: filterType,
+        search
+    }));
 
-    const filteredTransactions = useMemo(() => {
-        return allTransactions.filter(txn => {
-            if (filterType === 'sent' && txn.senderId !== currentUser?.id) return false;
-            if (filterType === 'received' && txn.receiverId !== currentUser?.id) return false;
-
-            if (searchQuery) {
-                const query = searchQuery.toLowerCase();
-                const matchesDescription = txn.description?.toLowerCase().includes(query);
-                const matchesSender = txn.senderName?.toLowerCase().includes(query);
-                const matchesReceiver = txn.receiverName?.toLowerCase().includes(query);
-                const matchesRef = txn.ref?.toLowerCase().includes(query);
-                if (!matchesDescription && !matchesSender && !matchesReceiver && !matchesRef) return false;
-            }
-            return true;
-        });
-    }, [allTransactions, filterType, searchQuery, currentUser]);
-
-    const totalPages = Math.ceil(filteredTransactions.length / itemsPerPage);
-    const paginatedTransactions = filteredTransactions.slice(
-        (currentPage - 1) * itemsPerPage,
-        currentPage * itemsPerPage
-    );
-
-    const totals = useMemo(() => {
-        const sent = filteredTransactions
-            .filter(txn => txn.senderId === currentUser?.id)
-            .reduce((sum, txn) => sum + txn.amount, 0);
-        const received = filteredTransactions
-            .filter(txn => txn.receiverId === currentUser?.id)
-            .reduce((sum, txn) => sum + txn.amount, 0);
-        return { sent, received };
-    }, [filteredTransactions, currentUser]);
+    const paginatedTransactions = (query.data?.transactions || []).map(toTransaction);
+    const { totalPages, totalItems } = query.data?.pagination || { totalPages: 0, totalItems: 0 };
+    const totals = query.data?.totals || { sent: 0, received: 0 };
 
     const filterButtons = [
         { id: 'all', label: 'All' },
@@ -74,7 +53,7 @@ const TransactionHistory = () => {
             {/* Header */}
             <div className="text-center sm:text-left">
                 <h1 className="text-xl sm:text-2xl font-bold">Transaction History</h1>
-                <p className="text-sm text-muted-foreground">{filteredTransactions.length} transactions found</p>
+                <p className="text-sm text-muted-foreground">{totalItems} transactions found</p>
             </div>
 
             {/* Summary Cards */}
@@ -142,7 +121,7 @@ const TransactionHistory = () => {
             </Card>
 
             {/* Transactions List */}
-            {paginatedTransactions.length > 0 ? (
+            {!query.data ? <LoadState {...query} /> : paginatedTransactions.length > 0 ? (
                 <Card>
                     <CardContent className="p-0 divide-y">
                         {paginatedTransactions.map((txn) => {
@@ -250,6 +229,13 @@ const TransactionHistory = () => {
                                 <span className="text-muted-foreground">Date</span>
                                 <span>{formatDate(selectedTransaction.timestamp)}</span>
                             </div>
+                            {selectedTransaction.fee > 0 && selectedTransaction.metadata?.feePaidBy === 'sender' &&
+                                selectedTransaction.senderId === currentUser?.id && (
+                                    <div className="flex justify-between">
+                                        <span className="text-muted-foreground">Fee</span>
+                                        <span>{formatCurrency(selectedTransaction.fee)}</span>
+                                    </div>
+                                )}
                             <Separator />
                             <div className="flex justify-between">
                                 <span className="text-muted-foreground">Reference</span>

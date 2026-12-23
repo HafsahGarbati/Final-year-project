@@ -1,7 +1,6 @@
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { NotificationProvider } from './context/NotificationContext';
-import { WalletProvider } from './context/WalletContext';
 
 // Shared components
 import Login from './components/shared/Login';
@@ -83,7 +82,12 @@ const WideDashboardLayout = ({ children }) => {
 
 // App Routes
 const AppRoutes = () => {
-  const { isAuthenticated, currentUser } = useAuth();
+  const { isAuthenticated, currentUser, loading } = useAuth();
+
+  // Resuming a session: don't flash the login page or lose the current URL
+  if (loading) {
+    return <PageLoader />;
+  }
 
   return (
     <Routes>
@@ -254,9 +258,7 @@ function App() {
     <Router>
       <NotificationProvider>
         <AuthProvider>
-          <WalletProvider>
-            <AppRoutes />
-          </WalletProvider>
+          <AppRoutes />
         </AuthProvider>
       </NotificationProvider>
     </Router>

@@ -26,6 +26,11 @@ exports.formatCurrency = (amount) => {
 exports.roundMoney = (amount) => Math.round((amount + Number.EPSILON) * 100) / 100;
 
 /**
+ * Pattern for a case-insensitive "contains" search, with % and _ taken literally
+ */
+exports.containsPattern = (text) => `%${text.replace(/[\\%_]/g, '\\$&')}%`;
+
+/**
  * Get today's date range (start and end)
  */
 exports.getTodayRange = () => {

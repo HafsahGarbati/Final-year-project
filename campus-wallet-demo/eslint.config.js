@@ -27,6 +27,10 @@ export default defineConfig([
     },
   },
   {
+    files: ['*.config.js'],
+    languageOptions: { globals: globals.node },
+  },
+  {
     // Contexts export their hook, and shadcn/ui files their variants, next to the component
     files: ['src/context/**', 'src/components/ui/**'],
     rules: { 'react-refresh/only-export-components': 'off' },

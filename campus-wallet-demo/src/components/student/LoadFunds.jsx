@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Download, Loader2 } from 'lucide-react';
-import { useWallet } from '../../context/WalletContext';
+import { useAuth } from '../../context/AuthContext';
+import { useNotification } from '../../context/NotificationContext';
+import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { formatCurrency } from '../../utils/helpers';
@@ -10,13 +12,22 @@ const quickAmounts = [1000, 2000, 5000, 10000];
 
 const LoadFunds = () => {
     const navigate = useNavigate();
-    const { loadFunds, getBalance, loading } = useWallet();
+    const { currentUser } = useAuth();
+    const { showNotification } = useNotification();
+    const [loading, setLoading] = useState(false);
     const [amount, setAmount] = useState('');
 
     const handleSubmit = async (e) => {
         e.preventDefault();
-        const result = await loadFunds(amount);
-        if (result.success) navigate('/student/dashboard');
+        setLoading(true);
+        try {
+            await api.post('/wallet/load', { amount: parseFloat(amount) });
+            showNotification('success', `Successfully loaded ${formatCurrency(parseFloat(amount))}`);
+            navigate('/student/dashboard');
+        } catch (error) {
+            showNotification('error', error.message);
+            setLoading(false);
+        }
     };
 
     return (
@@ -47,7 +58,7 @@ const LoadFunds = () => {
                             className="text-2xl font-bold pl-10 h-14 text-center"
                         />
                     </div>
-                    <p className="text-sm text-muted-foreground">Balance: {formatCurrency(getBalance())}</p>
+                    <p className="text-sm text-muted-foreground">Balance: {formatCurrency(currentUser?.walletBalance || 0)}</p>
                 </div>
 
                 <div className="grid grid-cols-4 gap-2">

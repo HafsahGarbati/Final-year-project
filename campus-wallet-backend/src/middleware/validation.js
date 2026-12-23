@@ -1,5 +1,5 @@
 const { body, param, query, validationResult } = require('express-validator');
-const { MIN_TRANSACTION_AMOUNT, MAX_TRANSACTION_AMOUNT, MAX_LOAD_AMOUNT } = require('../config/constants');
+const { MAX_WALLET_BALANCE, MAX_LOAD_AMOUNT } = require('../config/constants');
 
 // Handle validation errors
 exports.validate = (req, res, next) => {
@@ -64,16 +64,16 @@ exports.changePinRules = [
     pinRule('newPin')
 ];
 
-// Send money validation rules
+// Send money validation rules. The administrator's own limits are checked in the controller.
 exports.sendMoneyRules = [
     idText('receiverStudentId', 'Receiver ID'),
-    amountRule(MIN_TRANSACTION_AMOUNT, MAX_TRANSACTION_AMOUNT),
+    amountRule(0.01, MAX_WALLET_BALANCE),
     optionalText('description', 255)
 ];
 
 exports.processPaymentRules = [
     idText('studentId', 'Student ID'),
-    amountRule(MIN_TRANSACTION_AMOUNT, MAX_TRANSACTION_AMOUNT),
+    amountRule(0.01, MAX_WALLET_BALANCE),
     optionalText('description', 255)
 ];
 
@@ -109,4 +109,30 @@ exports.userFilterRules = [
     query('role').optional().isIn(['student', 'merchant', 'admin']).withMessage('Invalid role'),
     query('status').optional().isIn(['active', 'suspended', 'closed']).withMessage('Invalid status'),
     query('search').optional().isString().withMessage('Invalid search')
+];
+
+exports.searchRules = [
+    query('search').optional().isString().isLength({ max: 100 }).withMessage('Invalid search')
+];
+
+exports.historyFilterRules = [
+    query('direction').optional().isIn(['sent', 'received']).withMessage('direction must be sent or received')
+];
+
+exports.recipientRules = [
+    query('q').isString().trim().isLength({ min: 2, max: 100 }).withMessage('Type at least 2 characters')
+];
+
+exports.salesRules = [
+    query('period').optional().isIn(['today', 'week', 'month']).withMessage('period must be today, week or month')
+];
+
+const settingRule = (field, max) =>
+    body(field).optional().isFloat({ min: 0, max }).withMessage(`${field} must be between 0 and ${max}`).toFloat();
+
+exports.settingsRules = [
+    settingRule('minTransaction', MAX_WALLET_BALANCE),
+    settingRule('maxTransaction', MAX_WALLET_BALANCE),
+    settingRule('defaultDailyLimit', MAX_WALLET_BALANCE),
+    settingRule('merchantCommission', 100)
 ];

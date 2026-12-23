@@ -12,7 +12,7 @@ import { formatCurrency, getRelativeTime, getStatusColor } from '../../utils/hel
 
 const TransactionCard = ({ transaction, currentUserId, onClick }) => {
     const isCredit = transaction.receiverId === currentUserId;
-    const isDeposit = transaction.type === 'deposit';
+    const isDeposit = transaction.type === 'load';
 
     // Determine icon and color
     const getIcon = () => {
@@ -88,7 +88,7 @@ const TransactionCard = ({ transaction, currentUserId, onClick }) => {
 // Mini version for compact lists
 export const TransactionCardMini = ({ transaction, currentUserId }) => {
     const isCredit = transaction.receiverId === currentUserId;
-    const isDeposit = transaction.type === 'deposit';
+    const isDeposit = transaction.type === 'load';
 
     const getOtherPartyName = () => {
         if (isDeposit) return 'Top-up';

@@ -3,8 +3,8 @@ const sequelize = require('../config/database');
 const { Op } = require('sequelize');
 const AppError = require('../utils/AppError');
 const { lockWallets } = require('../utils/walletLock');
-const { assertWithinDailyLimit, countSpendsToday } = require('../utils/spending');
-const { generateTransactionRef, calculateFee, roundMoney } = require('../utils/helpers');
+const { assertAllowedAmount, assertWithinDailyLimit, countSpendsToday } = require('../utils/spending');
+const { generateTransactionRef, calculateFee, containsPattern, roundMoney } = require('../utils/helpers');
 
 /**
  * @route   POST /api/transactions/send
@@ -14,6 +14,8 @@ const { generateTransactionRef, calculateFee, roundMoney } = require('../utils/h
 exports.sendMoney = async (req, res, next) => {
     try {
         const { receiverStudentId, amount, description } = req.body;
+
+        await assertAllowedAmount(amount);
 
         // Find receiver
         const receiver = await User.findOne({
@@ -90,6 +92,39 @@ exports.sendMoney = async (req, res, next) => {
     }
 };
 
+/** Condition matching a search box against a transaction's text columns */
+const matchesSearch = (search) => ({
+    [Op.or]: ['transactionRef', 'senderName', 'receiverName', 'description']
+        .map(column => ({ [column]: { [Op.iLike]: containsPattern(search) } }))
+});
+exports.matchesSearch = matchesSearch;
+
+/**
+ * @route   GET /api/transactions/recipients?q=
+ * @desc    Find active students and merchants to send money to
+ * @access  Private
+ */
+exports.findRecipients = async (req, res, next) => {
+    try {
+        const pattern = { [Op.iLike]: containsPattern(req.query.q) };
+        const recipients = await User.findAll({
+            // Only what is needed to pick the right person: no contact details or balances
+            attributes: ['studentId', 'name', 'role'],
+            where: {
+                id: { [Op.ne]: req.user.id },
+                role: { [Op.in]: ['student', 'merchant'] },
+                status: 'active',
+                [Op.or]: [{ name: pattern }, { studentId: pattern }]
+            },
+            order: [['name', 'ASC']],
+            limit: 8
+        });
+        res.json({ success: true, recipients });
+    } catch (error) {
+        next(error);
+    }
+};
+
 /**
  * @route   GET /api/transactions/history
  * @desc    Get transaction history
@@ -97,15 +132,16 @@ exports.sendMoney = async (req, res, next) => {
  */
 exports.getTransactionHistory = async (req, res, next) => {
     try {
-        const { page = 1, limit = 10, type, status } = req.query;
+        const { page = 1, limit = 10, type, status, direction, search } = req.query;
         const offset = (parseInt(page) - 1) * parseInt(limit);
 
-        const where = {
-            [Op.or]: [
-                { senderId: req.user.id },
-                { receiverId: req.user.id }
-            ]
-        };
+        // A top-up has the user on both sides, but it is money received, not sent
+        const sent = { senderId: req.user.id, type: { [Op.ne]: 'load' } };
+        const received = { receiverId: req.user.id };
+        const side = { sent: [sent], received: [received] }[direction] || [sent, received];
+
+        const where = { [Op.and]: [{ [Op.or]: side }] };
+        if (search) where[Op.and].push(matchesSearch(search));
 
         if (type) where.type = type;
         if (status) where.status = status;
@@ -117,9 +153,13 @@ exports.getTransactionHistory = async (req, res, next) => {
             order: [['createdAt', 'DESC']]
         });
 
+        const total = async (party) =>
+            Number(await Transaction.sum('amount', { where: { [Op.and]: [where, party] } })) || 0;
+
         res.json({
             success: true,
             transactions,
+            totals: { sent: await total(sent), received: await total(received) },
             pagination: {
                 currentPage: parseInt(page),
                 totalPages: Math.ceil(count / parseInt(limit)),

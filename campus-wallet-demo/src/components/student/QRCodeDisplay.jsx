@@ -42,9 +42,9 @@ const QRCodeDisplay = () => {
     const handleCopyId = async () => {
         try {
             // Undefined over plain http, which is how a campus LAN serves this app
-            await navigator.clipboard.writeText(currentUser?.id || '');
+            await navigator.clipboard.writeText(currentUser?.studentId || '');
         } catch {
-            showNotification('info', `Your ID is ${currentUser?.id}`);
+            showNotification('info', `Your ID is ${currentUser?.studentId}`);
             return;
         }
         setCopied(true);
@@ -62,7 +62,7 @@ const QRCodeDisplay = () => {
         const pattern = [];
 
         // Create a deterministic pattern based on user ID
-        const seed = currentUser?.id?.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0) || 0;
+        const seed = currentUser?.studentId?.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0) || 0;
 
         for (let i = 0; i < size; i++) {
             const row = [];
@@ -111,7 +111,7 @@ const QRCodeDisplay = () => {
                         </div>
                         <div>
                             <p className="font-semibold text-gray-800">{currentUser?.name}</p>
-                            <p className="text-sm text-gray-500">{currentUser?.id}</p>
+                            <p className="text-sm text-gray-500">{currentUser?.studentId}</p>
                         </div>
                     </div>
 

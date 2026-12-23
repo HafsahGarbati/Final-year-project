@@ -1,5 +1,5 @@
 const jwt = require('jsonwebtoken');
-const { User, Wallet, Merchant } = require('../models');
+const { User, Wallet, Merchant, Setting } = require('../models');
 const sequelize = require('../config/database');
 const AppError = require('../utils/AppError');
 const { sanitizeUser } = require('../utils/helpers');
@@ -25,6 +25,8 @@ exports.register = async (req, res, next) => {
         const existingEmail = await User.findOne({ where: { email } });
         if (existingEmail) throw new AppError(400, 'Email already registered');
 
+        const settings = await Setting.current();
+
         // Merchants can charge students, so they stay suspended until an admin activates them
         const needsApproval = role === 'merchant';
 
@@ -37,6 +39,7 @@ exports.register = async (req, res, next) => {
                 phone,
                 pin,
                 role,
+                dailyLimit: settings.defaultDailyLimit,
                 status: needsApproval ? 'suspended' : 'active'
             }, { transaction: t });
 
@@ -47,7 +50,8 @@ exports.register = async (req, res, next) => {
                     userId: created.id,
                     businessName: req.body.businessName,
                     businessType: req.body.businessType,
-                    location: req.body.location
+                    location: req.body.location,
+                    commissionRate: settings.merchantCommission
                 }, { transaction: t });
             }
 
@@ -183,7 +187,8 @@ exports.changePin = async (req, res, next) => {
         // Verify current PIN
         const isMatch = await req.user.comparePin(currentPin);
         if (!isMatch) {
-            return res.status(401).json({
+            // 400, not 401: the session itself is still valid
+            return res.status(400).json({
                 success: false,
                 message: 'Current PIN is incorrect'
             });

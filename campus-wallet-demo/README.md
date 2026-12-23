@@ -1,6 +1,7 @@
-# BUK Pay Demo
+# BUK Pay Web App
 
-A fully functional demo of a campus digital wallet system built with React and Tailwind CSS.
+The web interface of the BUK Pay campus wallet, built with React and Tailwind CSS. All data comes from
+the [backend API](../campus-wallet-backend/README.md).
 
 ## 🚀 Demo Credentials
 
@@ -32,7 +33,7 @@ A fully functional demo of a campus digital wallet system built with React and T
 - ✅ User management (activate/suspend accounts)
 - ✅ Transaction monitoring
 - ✅ System settings configuration
-- ✅ Data export/import
+- ✅ Transaction export (CSV)
 
 ## 🛠️ Tech Stack
 
@@ -41,7 +42,6 @@ A fully functional demo of a campus digital wallet system built with React and T
 - **Tailwind CSS + shadcn/ui** - Styling
 - **React Router v6** - Routing
 - **Lucide React** - Icons
-- **LocalStorage** - Data Persistence
 
 ## 🏃 Getting Started
 
@@ -57,11 +57,12 @@ cd campus-wallet-demo
 # Install dependencies
 npm install
 
-# Start development server
+# Start the backend first (see its README), then the development server
 npm run dev
 ```
 
-The app will be available at `http://localhost:5173`
+The app will be available at `http://localhost:5173`. It forwards `/api` to `http://localhost:5000`; set
+`API_PROXY` to use another address.
 
 ## 📁 Project Structure
 
@@ -74,8 +75,8 @@ src/
 │   ├── admin/        # Admin-specific components
 │   └── shared/       # Shared UI components
 ├── context/          # React Context providers
-├── data/            # Mock data and helpers
-├── lib/             # shadcn utilities
+├── hooks/           # Data-loading hooks
+├── lib/             # API client, shadcn utilities
 ├── utils/           # Utility functions
 ├── App.jsx          # Main app with routing
 ├── main.jsx         # Entry point
@@ -91,9 +92,8 @@ src/
 
 ## 💾 Data Persistence
 
-- All data is stored in browser's localStorage
-- Data persists across page refreshes
-- Use Admin > Settings > Reset Data to restore defaults
+- All data is stored in PostgreSQL by the backend; the browser keeps only the session token
+- To restore the demo data, run `npm run seed -- --force` in the backend
 
 ## 📱 Responsive Design
 

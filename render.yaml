@@ -70,4 +70,4 @@ services:
         fromService:
           name: campus-wallet-backend
           type: web
-          property: hostport
+          envVarKey: RENDER_EXTERNAL_URL

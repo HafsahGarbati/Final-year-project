@@ -67,15 +67,9 @@ export const validateId = (id) => {
 export const roundMoney = (amount) => Math.round((amount + Number.EPSILON) * 100) / 100;
 
 /**
- * Validate amount is positive and within limits
+ * Quick check before asking the server, which enforces the real limits
  */
-export const validateAmount = (
-    amount,
-    balance,
-    dailyLimit,
-    dailySpent = 0,
-    { minTransaction = 10, maxTransaction = 50000 } = {}
-) => {
+export const validateAmount = (amount, balance = Infinity) => {
     const numAmount = parseFloat(amount);
 
     if (isNaN(numAmount) || numAmount <= 0) {
@@ -86,39 +80,11 @@ export const validateAmount = (
         return { valid: false, error: 'Amount can have at most 2 decimal places' };
     }
 
-    if (numAmount < minTransaction) {
-        return { valid: false, error: `Minimum transaction amount is ${formatCurrency(minTransaction)}` };
-    }
-
-    if (numAmount > maxTransaction) {
-        return { valid: false, error: `Maximum single transaction is ${formatCurrency(maxTransaction)}` };
-    }
-
     if (numAmount > balance) {
         return { valid: false, error: 'Insufficient balance' };
     }
 
-    if (dailyLimit && (dailySpent + numAmount > dailyLimit)) {
-        return { valid: false, error: `Daily limit of ${formatCurrency(dailyLimit)} would be exceeded` };
-    }
-
     return { valid: true };
-};
-
-/**
- * Generate unique ID
- */
-export const generateId = () => {
-    return `${Date.now().toString(36)}${Math.random().toString(36).substring(2, 8)}`.toUpperCase();
-};
-
-/**
- * Generate transaction reference
- */
-export const generateTransactionRef = () => {
-    const timestamp = Date.now().toString(36).toUpperCase();
-    const random = Math.random().toString(36).substring(2, 6).toUpperCase();
-    return `REF-${timestamp}-${random}`;
 };
 
 /**
@@ -148,7 +114,7 @@ export const getTransactionTypeLabel = (type) => {
     const labels = {
         payment: 'Payment',
         transfer: 'Transfer',
-        deposit: 'Deposit',
+        load: 'Deposit',
         withdrawal: 'Withdrawal',
         refund: 'Refund'
     };
@@ -187,18 +153,6 @@ export const downloadCsv = (filename, rows) => {
     a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
-};
-
-/**
- * Simulate async delay (for realistic loading)
- */
-export const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
-
-/**
- * Generate random amount for demo
- */
-export const generateRandomAmount = (min = 100, max = 5000) => {
-    return Math.floor(Math.random() * (max - min + 1)) + min;
 };
 
 /**

@@ -75,12 +75,14 @@ npm test
 
 ### Transactions
 - `POST /api/transactions/send` - Send money
-- `GET /api/transactions/history` - Transaction history
+- `GET /api/transactions/recipients?q=` - Find someone to send money to
+- `GET /api/transactions/history` - Transaction history (`direction`, `search`, `type`, `status`, `page`, `limit`)
 - `GET /api/transactions/recent` - Recent transactions
 - `GET /api/transactions/:id` - Get transaction details
 
 ### Merchants (Merchant only)
 - `POST /api/merchants/process-payment` - Process payment
+- `GET /api/merchants/students/:studentId` - Look up a student before charging
 - `GET /api/merchants/sales` - Get sales data
 - `GET /api/merchants/stats` - Get merchant stats
 
@@ -91,6 +93,8 @@ npm test
 - `POST /api/admin/users/:id/add-funds` - Add funds
 - `GET /api/admin/transactions` - All transactions
 - `GET /api/admin/stats` - System statistics
+- `GET /api/admin/settings` - Get system settings
+- `PUT /api/admin/settings` - Change system settings
 
 ## 🔐 Authentication
 
